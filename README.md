@@ -27,6 +27,7 @@ flashcards, so everything needed to prepare is in one place:
 - **CLI cheat sheet** — searchable, copy-to-clipboard commands for `kubectl`, `kubeadm`, `etcdctl`, `crictl` and security tooling (Trivy, kube-bench, kubescape, Cosign, Falco).
 - **Flashcards** — exam-style cards for concepts, definitions and commands: pick one of four options and see the right answer with an explanation (cards without options reveal their answer on request), with a filter by exam domain, shuffle, "mark as known" and keyboard shortcuts (`←`, `→`, `K`).
 - **Mock tests** — timed practice in the exam format. KCNA has two tests of 60 questions each, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload.
+- **Quick revision** — the whole KCNA exam in one two-hour read-through, one part per domain, with the usual exam traps marked.
 - **Resources** — curated free and open-source courses, repositories, labs and references for each certification.
 - Light and dark themes, mobile layout, progress export/import as JSON.
 
@@ -60,6 +61,7 @@ Finishing all items in a 30% domain earns 30 points; half of them earns 15. The 
 │       ├── data.js             # Certs, domains, weights, checklist items, commands, flashcards, resources
 │       ├── docs/               # Study guide: one file per certification domain (kcna-fund.js, …)
 │       ├── mocks/              # Mock tests: one file per certification (kcna.js)
+│       ├── revision/           # Quick revision: one file per certification (kcna.js)
 │       └── app.js              # State, routing, Markdown rendering, views, events
 ├── scripts/validate-data.js    # Content sanity checks (weights, guide coverage, Markdown, etc.)
 ├── docs/                       # Study guides, resource lists and setup guide
@@ -85,6 +87,14 @@ line, `-` and `1.` lists, `| tables |`, fenced code blocks, `>` callouts, and in
 Files are named `<cert>-<domain key>.js`. To add a guide for another certification, create one
 file for each of its domains and add the `<script>` tags to `index.html`. The validator checks that every domain has
 a guide, that every checklist item is covered by a topic and that the Markdown is well formed.
+
+### Editing the quick revision
+
+Each file in [`assets/js/revision/`](assets/js/revision/) holds the quick revision for one
+certification: an intro and a list of parts, each with a title, exam weight, reading time and a
+body in the same Markdown subset as the study guide. `docs/KCNA_REVISION.md` holds the same text
+for reading outside the dashboard, so change both. To add a revision for another certification,
+create `assets/js/revision/<cert>.js` and add its `<script>` tag to `index.html`.
 
 ### Editing mock tests
 
@@ -125,6 +135,7 @@ One-time repository setup is described in [docs/GITHUB_PAGES_SETUP.md](docs/GITH
 The full study guides are in the app (Study Guide tab). The Markdown files below are short summaries:
 
 - [KCNA summary](docs/KCNA_STUDY_GUIDE.md)
+- [KCNA two-hour revision](docs/KCNA_REVISION.md)
 - [KCSA summary](docs/KCSA_STUDY_GUIDE.md)
 - [CKA summary](docs/CKA_STUDY_GUIDE.md)
 - Free study resources: [KCNA](docs/KCNA_RESOURCES.md) · [KCSA](docs/KCSA_RESOURCES.md) · [CKA](docs/CKA_RESOURCES.md)

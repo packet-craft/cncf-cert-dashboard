@@ -2,7 +2,7 @@
   "use strict";
 
   var KEY = { done: "cncf-dash:v1:done", known: "cncf-dash:v1:known", ui: "cncf-dash:v1:ui", mock: "cncf-dash:v1:mock", mockHist: "cncf-dash:v1:mock-hist" };
-  var VIEWS = [["overview", "Overview"], ["learn", "Study Guide"], ["checklist", "Checklist"], ["cheats", "Cheat Sheet"], ["flashcards", "Flashcards"], ["mock", "Mock Test"], ["resources", "Resources"]];
+  var VIEWS = [["overview", "Overview"], ["learn", "Study Guide"], ["revision", "Quick Revision"], ["checklist", "Checklist"], ["cheats", "Cheat Sheet"], ["flashcards", "Flashcards"], ["mock", "Mock Test"], ["resources", "Resources"]];
   var PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
   var MAX_IMPORT_BYTES = 1024 * 1024;
 
@@ -120,6 +120,7 @@
     known: idSet(read(KEY.known), CARD_IDS),
     filters: { domain: "all", priority: "all", week: "all", q: "", hideDone: false },
     doc: { domain: null, topic: null, q: "" },
+    rev: { part: null },
     cheat: { tool: "all", q: "" },
     // picked: the option chosen per card; revealed: cards without options whose answer is shown;
     // perm: the shuffled option order per card. All three last for the session only.
@@ -431,6 +432,46 @@
       '</aside>' +
       '<article class="doc">' + (cur.t ? topicPage(cert, cur.d, cur.t) : domainPage(cert, cur.d)) + '</article>' +
     '</div>';
+  }
+
+  // ---------- quick revision ----------
+  // One page per part, so that a two-hour read can be done in sittings and each part can be linked.
+  function revParts(cert) { var r = (DATA.revision || {})[cert.key]; return r ? r.parts : []; }
+  function currentPart(cert) {
+    var parts = revParts(cert);
+    var p = parts.filter(function (x) { return x.key === state.rev.part; })[0] || parts[0] || null;
+    state.rev.part = p ? p.key : null;
+    return p;
+  }
+  function renderRevision(cert) {
+    var parts = revParts(cert), p = currentPart(cert);
+    if (!p) {
+      return '<div class="card empty"><h2>' + esc(cert.name) + ' quick revision</h2>' +
+        '<p>The quick revision for ' + esc(cert.name) + ' has not been written yet. Until then, use the ' +
+        '<button type="button" class="link" data-view="learn">study guide</button>, the ' +
+        '<button type="button" class="link" data-view="cheats">cheat sheet</button> and the ' +
+        '<button type="button" class="link" data-view="flashcards">flashcards</button>.</p></div>';
+    }
+    var idx = parts.indexOf(p), prev = parts[idx - 1], next = parts[idx + 1];
+    var total = parts.reduce(function (n, x) { return n + x.minutes; }, 0);
+    var pager = function (x, isNext) {
+      if (!x) return '<span></span>';
+      return '<button type="button" class="card pager' + (isNext ? " next" : "") + '" data-rev="' + esc(x.key) + '">' +
+        '<span class="small muted">' + (isNext ? "Next →" : "← Previous") + '</span><span class="name">' + esc(x.title) + '</span></button>';
+    };
+    return '<article class="doc rev">' +
+      '<p class="crumbs small muted num">' + esc(cert.name) + ' quick revision · ' + parts.length + ' parts · about ' + total + ' minutes</p>' +
+      (idx === 0 ? '<div class="prose">' + md(DATA.revision[cert.key].intro) + '</div>' : "") +
+      '<nav class="chips rev-parts" aria-label="Revision parts">' + parts.map(function (x, i) {
+        return '<button class="chip" type="button" data-rev="' + esc(x.key) + '" aria-pressed="' + (x === p) + '">' +
+          (i + 1) + '. ' + esc(x.title) + ' <span class="num">· ' + x.minutes + ' min</span></button>';
+      }).join("") + '</nav>' +
+      '<h2 class="doc-title">' + esc(p.title) + (p.weight ? ' <span class="badge accent num">' + p.weight + '% of the exam</span>' : "") + '</h2>' +
+      '<p class="small muted num">Part ' + (idx + 1) + ' of ' + parts.length + ' · about ' + p.minutes + ' minutes</p>' +
+      '<div class="prose">' + md(p.body) + '</div>' +
+      '<div class="doc-pager">' + pager(prev, false) + pager(next, true) + '</div>' +
+      (next ? "" : '<p class="doc-actions"><button type="button" class="btn" data-view="mock">Take a mock test</button></p>') +
+    '</article>';
   }
 
   // ---------- checklist ----------
@@ -781,6 +822,7 @@
     var main = $("#main");
     main.innerHTML = state.view === "overview" ? renderOverview(cert)
       : state.view === "learn" ? renderLearn(cert)
+      : state.view === "revision" ? renderRevision(cert)
       : state.view === "checklist" ? renderChecklist(cert)
       : state.view === "cheats" ? renderCheats()
       : state.view === "resources" ? renderResources(cert)
@@ -793,16 +835,18 @@
       var cur = currentDoc(cert);
       page = cur.t ? cur.t.title : cur.d.name;
     }
+    if (state.view === "revision" && state.rev.part) page += ": " + currentPart(cert).title;
     document.title = cert.name + " · " + page + " — CNCF Exam Prep";
     syncHash();
   }
 
   // ---------- routing ----------
-  // The address is #<cert>/<view>[/<domain>[/<topic>]], so guide pages can be linked and the
-  // Back button works. Unknown parts are ignored.
+  // The address is #<cert>/<view>[/<domain>[/<topic>]] for the guide and #<cert>/revision[/<part>]
+  // for the quick revision, so pages can be linked and the Back button works. Unknown parts are ignored.
   function hashFor() {
     var h = "#" + state.cert + "/" + state.view;
     if (state.view === "learn" && state.doc.domain) h += "/" + state.doc.domain + (state.doc.topic ? "/" + state.doc.topic : "");
+    if (state.view === "revision" && state.rev.part) h += "/" + state.rev.part;
     return h;
   }
   function applyHash() {
@@ -811,6 +855,7 @@
     state.cert = p[0];
     if (VIEWS.some(function (v) { return v[0] === p[1]; })) state.view = p[1];
     if (state.view === "learn") { state.doc.domain = p[2] || null; state.doc.topic = p[3] || null; }
+    if (state.view === "revision") state.rev.part = p[2] || null;
     return true;
   }
   var firstRender = true;
@@ -880,12 +925,14 @@
 
     if (d.cert) {
       if (!own(DATA.certs, d.cert)) return;
-      state.cert = d.cert; resetFilters(); state.doc = { domain: null, topic: null, q: "" }; state.fc.index = 0; state.fc.order = null; state.fc.domain = "all";
+      state.cert = d.cert; resetFilters(); state.doc = { domain: null, topic: null, q: "" }; state.rev.part = null; state.fc.index = 0; state.fc.order = null; state.fc.domain = "all";
       saveUi(); render(); window.scrollTo(0, 0);
     } else if (d.view) {
       state.view = d.view; saveUi(); render(); window.scrollTo(0, 0);
     } else if (d.doc) {
       openDoc(d.doc);
+    } else if (d.rev) {
+      state.rev.part = d.rev; render(); window.scrollTo(0, 0);
     } else if (d.gotoDomain) {
       resetFilters(); state.filters.domain = d.gotoDomain; state.view = "checklist"; saveUi(); render();
       window.scrollTo(0, 0);

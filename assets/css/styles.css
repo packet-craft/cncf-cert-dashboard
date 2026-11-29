@@ -358,6 +358,8 @@ kbd { font: .8rem var(--mono); background: var(--surface-2); border: 1px solid v
 }
 .topic-card:hover, .pager:hover { border-color: var(--accent); }
 .topic-card .name, .pager .name { font-weight: 700; }
+.rev-parts { margin: 16px 0 24px; }
+.rev-parts .chip .num { font-weight: 400; }
 .doc-pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 32px; }
 .pager.next { text-align: right; align-items: flex-end; }
 

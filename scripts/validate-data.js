@@ -14,6 +14,10 @@ for (const f of docFiles) require(path.join(DOCS_DIR, f));
 const MOCKS_DIR = path.join(__dirname, "../assets/js/mocks");
 const mockFiles = fs.readdirSync(MOCKS_DIR).filter((f) => f.endsWith(".js")).sort();
 for (const f of mockFiles) require(path.join(MOCKS_DIR, f));
+// Quick revisions add to the global DATA.revision in the same way.
+const REV_DIR = path.join(__dirname, "../assets/js/revision");
+const revFiles = fs.readdirSync(REV_DIR).filter((f) => f.endsWith(".js")).sort();
+for (const f of revFiles) require(path.join(REV_DIR, f));
 
 const errors = [];
 const PRIORITIES = ["high", "medium", "low"];
@@ -172,16 +176,39 @@ for (const [certKey, tests] of Object.entries(DATA.mocks || {})) {
     }
   }
 }
+// ---------- quick revision ----------
+let revParts = 0;
+for (const [certKey, rev] of Object.entries(DATA.revision || {})) {
+  if (!DATA.certs[certKey]) { errors.push(`revision: unknown cert "${certKey}"`); continue; }
+  if (revFiles.indexOf(`${certKey}.js`) === -1) errors.push(`revision/${certKey}: expected in assets/js/revision/${certKey}.js`);
+  checkMarkdown(`revision/${certKey} intro`, rev.intro);
+  const pKeys = new Set();
+  if (!rev.parts || !rev.parts.length) errors.push(`revision/${certKey}: no parts`);
+  for (const p of rev.parts || []) {
+    const where = `revision/${certKey}/${p.key}`;
+    revParts++;
+    if (!KEY_RE.test(p.key || "")) errors.push(`${where}: part key must match ${KEY_RE}`);
+    if (pKeys.has(p.key)) errors.push(`${where}: duplicate part key`);
+    pKeys.add(p.key);
+    if (!p.title) errors.push(`${where}: missing title`);
+    if (!Number.isInteger(p.minutes) || p.minutes <= 0) errors.push(`${where}: minutes must be a positive integer`);
+    if (!Number.isInteger(p.weight) || p.weight < 0 || p.weight > 100) errors.push(`${where}: weight must be 0..100`);
+    checkMarkdown(where, p.body);
+  }
+}
+
 // Every guide file must be loaded by the page, and vice versa.
 const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
 const loaded = (html.match(/assets\/js\/docs\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
 if (loaded.join() !== docFiles.join()) errors.push(`index.html loads [${loaded}] but assets/js/docs has [${docFiles}]`);
 const loadedMocks = (html.match(/assets\/js\/mocks\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
 if (loadedMocks.join() !== mockFiles.join()) errors.push(`index.html loads mocks [${loadedMocks}] but assets/js/mocks has [${mockFiles}]`);
+const loadedRev = (html.match(/assets\/js\/revision\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
+if (loadedRev.join() !== revFiles.join()) errors.push(`index.html loads revisions [${loadedRev}] but assets/js/revision has [${revFiles}]`);
 
 if (errors.length) {
   console.error(errors.join("\n"));
   process.exit(1);
 }
 const items = Object.values(DATA.certs).reduce((s, c) => s + c.domains.reduce((n, d) => n + d.items.length, 0), 0);
-console.log(`OK: ${Object.keys(DATA.certs).length} certs, ${items} checklist items, ${DATA.cheats.length} cheat sections, ${DATA.flashcards.length} flashcards, ${mockQuestions} mock questions, ${topicCount} guide topics (${Object.keys(DATA.docs).join(", ") || "none"})`);
+console.log(`OK: ${Object.keys(DATA.certs).length} certs, ${items} checklist items, ${DATA.cheats.length} cheat sections, ${DATA.flashcards.length} flashcards, ${mockQuestions} mock questions, ${revParts} revision parts, ${topicCount} guide topics (${Object.keys(DATA.docs).join(", ") || "none"})`);
