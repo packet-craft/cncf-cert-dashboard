@@ -4,6 +4,9 @@ A single read-through of everything the KCNA exam covers, sized for about two ho
 between the short [study guide](KCNA_STUDY_GUIDE.md) (a ten-minute overview) and the full guide in
 the dashboard (several hours).
 
+It is for revising what you have already studied. It names things quickly and does not always
+explain them first, so it is not a good first read.
+
 **The exam:** 60 multiple-choice questions, 90 minutes, pass mark 75% (45 correct). No terminal,
 but you must recognise `kubectl` commands and read short YAML manifests.
 
@@ -11,21 +14,22 @@ but you must recognise `kubectl` commands and read short YAML manifests.
 
 | Part | Domain | Exam weight | Time |
 |------|--------|------------:|-----:|
-| 1 | Kubernetes Fundamentals | 44% | 50 min |
-| 2 | Container Orchestration | 28% | 30 min |
-| 3 | Cloud Native Application Delivery | 16% | 15 min |
-| 4 | Cloud Native Architecture | 12% | 20 min |
+| 1 | Kubernetes Fundamentals | 44% | 45 min |
+| 2 | Container Orchestration | 28% | 25 min |
+| 3 | Cloud Native Application Delivery | 16% | 20 min |
+| 4 | Cloud Native Architecture | 12% | 25 min |
 | 5 | Last-minute sheet | — | 5 min |
 
 Lines marked **Trap** are the points that wrong answer options are usually built from. If you are
-short on time, read the tables and the traps.
+short on time, read the tables and the traps. Each part ends with **Check yourself** questions:
+answer them before you read the answer.
 
 > Project maturity levels, Kubernetes version details and the exam outline change. Check
 > <https://github.com/cncf/curriculum> and <https://landscape.cncf.io> before the exam.
 
 ---
 
-## Part 1 — Kubernetes Fundamentals (44%, 50 min)
+## Part 1 — Kubernetes Fundamentals (44%, 45 min)
 
 Official topics: core concepts, administration, scheduling, containerization.
 
@@ -58,6 +62,9 @@ virtual machine.
 - A **registry** stores images (Docker Hub, Harbor, `ghcr.io`, cloud registries).
 - Image reference: `registry/repository:tag` or `registry/repository@sha256:<digest>`. A **tag** can
   be moved to another image. A **digest** is the content hash and never changes.
+- `imagePullPolicy` decides when the kubelet pulls: `IfNotPresent` (the default; pull only if the
+  node does not have the image), `Always`, or `Never`. If the tag is `:latest` or there is no tag,
+  the default becomes `Always`.
 - Build tools: Docker, BuildKit, Buildah, Podman. Small base images (distroless, Alpine) and
   multi-stage builds reduce size and attack surface.
 
@@ -95,6 +102,10 @@ for runtime, network and storage. Do not mix the two groups.
 
 Add-ons that almost every cluster has: **CoreDNS** (cluster DNS), a **CNI plugin** (pod
 networking), **metrics-server** (CPU and memory figures for `kubectl top` and the HPA).
+
+**etcd quorum:** a cluster of N members needs more than half of them to agree. 3 members survive 1
+failure and 5 survive 2. An even number adds nothing: 4 members still survive only 1. If quorum is
+lost, the cluster becomes read-only: running pods continue, but nothing can change.
 
 **What happens when you apply a Deployment manifest**
 
@@ -206,6 +217,46 @@ stops traffic.
 | Job | Run to completion | `completions`, `parallelism`, `backoffLimit` |
 | CronJob | Jobs on a schedule | Cron syntax, for example `0 2 * * *` |
 
+**Reading a Deployment manifest.** There are three nested levels: the Deployment's own `spec`, the
+pod `template`, and the containers inside it.
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web              # which pods this Deployment owns
+  template:                 # the pod template starts here
+    metadata:
+      labels:
+        app: web            # must match the selector above
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 100m     # 0.1 of a CPU core
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+```
+
+- `selector.matchLabels` must match `template.metadata.labels`. If it does not, the API server
+  rejects the Deployment.
+- A Service with `selector: app: web` finds the same pods. The Deployment's own name plays no part.
+- The selector cannot be changed after creation.
+
 **Deployment update strategies**
 
 - `RollingUpdate` (default): replaces pods gradually. `maxSurge` is how many extra pods may exist,
@@ -311,13 +362,29 @@ reason under Events.
 | `kubectl top nodes` / `top pods` | CPU and memory use (needs metrics-server) |
 | `kubectl get events --sort-by=.lastTimestamp` | Recent cluster events |
 | `kubectl auth can-i create pods --as jane` | Check permissions |
+| `kubectl get pods -l app=web` | Select by label |
+| `kubectl get pod <name> -o yaml` | The full object, including `status` |
+| `kubectl create deployment web --image=nginx --dry-run=client -o yaml` | Print the manifest without creating anything |
+| `kubectl diff -f file.yaml` | Show what `apply` would change |
+| `-n <namespace>`, `-A` | One namespace, or all of them |
 
 **Trap:** `kubectl apply` is declarative (give the desired state, it works out the change).
 `kubectl create`, `run`, `scale` and `edit` are imperative (you give the action).
 
+### Check yourself
+
+- A node loses power. Which component notices, and which one creates the replacement pods? — **Answer:** The node controller in `kube-controller-manager` marks the node `NotReady` and its pods are evicted after a timeout. The ReplicaSet controller creates the replacements. The kubelet on the dead node can do nothing.
+- A pod has a toleration for the taint on the GPU nodes, but it is scheduled on a normal node. Why? — **Answer:** A toleration only allows the pod onto tainted nodes. It does not attract it. Add node affinity or a `nodeSelector` as well.
+- A container uses more memory than its limit. What happens? And for CPU? — **Answer:** Over the memory limit the container is killed (`OOMKilled`, exit code 137). Over the CPU limit it is only throttled.
+- The readiness probe of one pod starts failing. What does Kubernetes do? — **Answer:** It removes the pod from the Service endpoints, so the pod gets no traffic. The container is not restarted; that is the liveness probe.
+- You change a ConfigMap that a pod uses as environment variables. When does the pod see the new values? — **Answer:** Only after the pod is restarted. Files mounted from a ConfigMap volume are updated without a restart.
+- A Deployment manifest has `matchLabels: app: web` but the template labels say `app: api`. What happens on apply? — **Answer:** The API server rejects it, because the selector must match the template labels.
+- Why run 3 etcd members and not 4? — **Answer:** Quorum needs more than half. 3 members survive 1 failure and 4 also survive only 1, so the fourth adds cost and no tolerance.
+- An image is referenced as `nginx` with no tag. Which image is pulled, and how often? — **Answer:** `nginx:latest`, and because the tag is `latest` the pull policy defaults to `Always`, so the kubelet checks the registry every time a container starts.
+
 ---
 
-## Part 2 — Container Orchestration (28%, 30 min)
+## Part 2 — Container Orchestration (28%, 25 min)
 
 Official topics: networking, security, troubleshooting, storage.
 
@@ -377,6 +444,29 @@ spec:
 | Ingress | Layer 7 rules: route by host and path to Services, terminate TLS. Does nothing without an **Ingress controller** (NGINX, Traefik, HAProxy…). The API is frozen: stable but no new features |
 | Gateway API | The successor. Role-based split: `GatewayClass` (infrastructure provider), `Gateway` (cluster operator), `HTTPRoute` (application developer). Supports traffic splitting, header matching and protocols beyond HTTP |
 
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+spec:
+  ingressClassName: nginx        # which controller handles it
+  tls:
+    - hosts: [shop.example.com]
+      secretName: shop-tls       # a Secret of type kubernetes.io/tls
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api        # traffic goes to this Service
+                port:
+                  number: 80
+```
+
 **NetworkPolicy**
 
 - By default all pods can talk to all pods.
@@ -414,6 +504,13 @@ and 4 and knows nothing about HTTP paths.
 not match the pod labels.
 
 ### 2.2 Security
+
+| Principle | Meaning |
+|-----------|---------|
+| Least privilege | Give every user and workload only the permissions it needs |
+| Defence in depth | Several independent layers of protection, so one failure is not a breach |
+| Zero trust | Trust nothing because of where it sits in the network. Authenticate and authorise every request, and encrypt traffic between services (mTLS) |
+| Shift left | Find problems early: scan code, images and manifests in the pipeline, not in production |
 
 **The 4 Cs of cloud native security** — each layer depends on the one outside it:
 
@@ -497,6 +594,31 @@ Container file systems are temporary. Data that must survive needs a **volume**.
 Flow with dynamic provisioning: pod → PVC → StorageClass → CSI driver creates a PV → PVC binds →
 kubelet mounts the volume into the pod.
 
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: fast-ssd     # leave out to use the default class
+  resources:
+    requests:
+      storage: 10Gi
+---
+# In the pod spec: the pod names the claim, never the PV.
+volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: data
+containers:
+  - name: db
+    image: postgres:17
+    volumeMounts:
+      - name: data
+        mountPath: /var/lib/postgresql/data
+```
+
 | Access mode | Meaning |
 |-------------|---------|
 | `ReadWriteOnce` (RWO) | Read-write by one **node** |
@@ -541,9 +663,18 @@ Start with `kubectl get`, then `kubectl describe` (read the Events), then `kubec
 **Trap:** `ImagePullBackOff` means the image never arrived. `CrashLoopBackOff` means the image ran
 and the process exited. `Pending` means no node was chosen yet.
 
+### Check yourself
+
+- A Service has a ClusterIP, but requests to it time out. Name two things to check first. — **Answer:** Whether the Service has endpoints (`kubectl get endpointslices`): the selector must match the pod labels and the pods must be ready. Then the `targetPort`, and whether a NetworkPolicy blocks the traffic.
+- You apply a NetworkPolicy and nothing changes. What is the likely reason? — **Answer:** The CNI plugin does not enforce NetworkPolicy (plain Flannel, for example). The API accepts the object anyway.
+- A RoleBinding in namespace `dev` refers to the ClusterRole `edit`. Where do the permissions apply? — **Answer:** Only in `dev`. A RoleBinding always grants within its own namespace, even when it points at a ClusterRole.
+- A pod is deleted. Its PVC uses a StorageClass with reclaim policy `Delete`. Is the data lost? — **Answer:** No. The reclaim policy applies when the PVC is deleted, not the pod. A new pod that uses the same PVC sees the data.
+- What is the difference between `ImagePullBackOff` and `CrashLoopBackOff`, and which command explains each? — **Answer:** `ImagePullBackOff`: the image could not be fetched; read the events in `kubectl describe pod`. `CrashLoopBackOff`: the container ran and exited; read `kubectl logs --previous`.
+- In which order does the API server run authentication, admission and authorization? — **Answer:** Authentication, then authorization, then admission control (mutating webhooks before validating ones).
+
 ---
 
-## Part 3 — Cloud Native Application Delivery (16%, 15 min)
+## Part 3 — Cloud Native Application Delivery (16%, 20 min)
 
 Official topics: application delivery, debugging.
 
@@ -556,6 +687,19 @@ Official topics: application delivery, debugging.
 | Continuous Deployment | Every change that passes the pipeline goes to production with no manual step |
 
 Tools: Jenkins, GitHub Actions, GitLab CI, Tekton (Kubernetes-native pipelines), Argo Workflows.
+
+**A typical pipeline for a containerised application**
+
+1. A commit or merge triggers the pipeline.
+2. Build the code and run the unit tests.
+3. Build the container image.
+4. Scan the image for vulnerabilities and produce an SBOM.
+5. Sign the image and push it to a registry.
+6. Deploy to a test environment and run integration tests.
+7. Promote the **same image** to staging and then production.
+
+**Trap:** the image is built once and promoted. Rebuilding it per environment means that what you
+tested is not what you ship. Differences between environments belong in configuration.
 
 ### 3.2 GitOps
 
@@ -575,8 +719,17 @@ The four OpenGitOps principles — the desired state is:
 | Drift | Not noticed | Detected and reverted |
 | Rollback | Re-run a pipeline | `git revert` |
 
-Tools: **Argo CD** (with a web UI and `Application` resources) and **Flux** (a set of controllers).
-Both are CNCF graduated projects.
+| | Argo CD | Flux |
+|-|---------|------|
+| Shape | One application with a web UI and CLI | A set of small controllers (the GitOps Toolkit) |
+| Main resource | `Application`: a Git source, a target cluster and namespace | `GitRepository` or `HelmRepository` as source, `Kustomization` or `HelmRelease` to apply it |
+| States shown | `Synced` or `OutOfSync`, and `Healthy` or `Degraded` | Ready conditions on each resource |
+
+Both are CNCF graduated projects, both work with plain YAML, Helm and Kustomize, and both can
+correct drift automatically ("self-heal") and delete resources removed from Git ("prune").
+
+A common layout is two repositories: one for application code and one for the manifests. That
+keeps deployment history clean and lets the cluster agent read only the manifests.
 
 **Trap:** in GitOps the CI pipeline still builds and tests the image. It stops at updating the
 manifest in Git; it does not deploy to the cluster.
@@ -596,6 +749,33 @@ helm rollback my-app 1
 helm list
 ```
 
+| Helm chart file | Contains |
+|-----------------|----------|
+| `Chart.yaml` | Chart name, chart `version`, and `appVersion` of the application |
+| `values.yaml` | Default settings, overridden with `-f file.yaml` or `--set key=value` |
+| `templates/` | Manifests with Go template placeholders such as `{{ .Values.replicaCount }}` |
+| `charts/` | Charts this one depends on |
+
+`helm template` renders the manifests locally without installing. Helm 3 has no component inside
+the cluster; release history is stored in Secrets in the release's namespace.
+
+A Kustomize overlay is a `kustomization.yaml` that points at a base and lists changes:
+
+```yaml
+# overlays/prod/kustomization.yaml
+resources:
+  - ../../base
+namePrefix: prod-
+images:
+  - name: web
+    newTag: "1.27"
+patches:
+  - path: replicas.yaml
+```
+
+**Trap:** Helm uses templates and tracks releases. Kustomize uses plain YAML with patches and tracks
+nothing. They are often combined, and neither one needs the other.
+
 **Infrastructure as Code:** Terraform and OpenTofu (declarative provisioning), Pulumi (general
 programming languages), Crossplane (cloud resources managed as Kubernetes objects), Ansible
 (configuration management).
@@ -613,6 +793,12 @@ programming languages), Crossplane (cloud resources managed as Kubernetes object
 
 Kubernetes has only `RollingUpdate` and `Recreate` built in. Blue/green and canary need extra
 tooling: **Argo Rollouts**, **Flagger**, a service mesh, or Gateway API traffic weights.
+
+**Progressive delivery** is the general name for releasing gradually and letting metrics decide: a
+tool shifts a little traffic, checks error rate and latency, and continues or rolls back by itself.
+
+Rolling back: `kubectl rollout undo` for a Deployment, `helm rollback` for a Helm release, and
+`git revert` under GitOps. Under GitOps a manual `kubectl` change is reverted by the agent.
 
 **Good practices:** immutable images, pinned versions or digests in place of `:latest`, the same
 image promoted through every environment, configuration kept outside the image.
@@ -635,12 +821,43 @@ reproducible deployments and rollbacks. Kubernetes does not reject it.
 | Did the rollout finish? | `kubectl rollout status deployment/<name>` |
 | What changed recently? | `kubectl get events --sort-by=.lastTimestamp` |
 
-A rollout that never completes usually means the new pods fail their readiness probe. The old pods
-keep serving, and `kubectl rollout undo` goes back.
+**A method that answers most "what do you check first" questions**
+
+1. `kubectl get pods` — what state is the pod in?
+2. `kubectl describe pod` — read the Events at the bottom. This explains anything that happens
+   **before** the container runs: scheduling, image pull, volume mounts, missing config.
+3. `kubectl logs` — explains what happens **after** the container starts: application errors. Add
+   `--previous` if it has already restarted.
+4. `kubectl exec` or `kubectl debug` — look from inside: can it resolve DNS, reach the database?
+5. If the pod is healthy but unreachable, move to the Service: do its endpoints list the pod?
+
+**Worked examples**
+
+- *New version deployed, rollout never finishes, the site still works.* The new pods fail their
+  readiness probe, so the rolling update stops and the old pods keep serving. Check
+  `describe pod` and `logs` on a new pod, then `kubectl rollout undo`.
+- *Pod is `Running` and `1/1` ready, but the Service returns nothing.* The pod is fine, so look at
+  the wiring: `kubectl get endpointslices` is empty when the Service selector does not match the
+  pod labels, and a wrong `targetPort` gives connection refused.
+- *Pod restarts every few minutes with no error in the logs.* Look at `describe pod`: `OOMKilled`
+  means the memory limit is too low, and a failing liveness probe means the probe is too strict or
+  the app is slow.
+
+**Trap:** `kubectl logs` shows nothing for a pod that never started. For `Pending` and
+`ImagePullBackOff` the answer is in `kubectl describe`.
+
+### Check yourself
+
+- In a GitOps setup, what does the CI pipeline do after it has pushed the image? — **Answer:** It updates the image tag in the manifest repository. The agent in the cluster (Argo CD or Flux) notices the change and applies it. The pipeline does not touch the cluster.
+- Someone edits a Deployment by hand with `kubectl edit` in a cluster managed by Argo CD with self-heal on. What happens? — **Answer:** Argo CD sees the drift from Git and changes the Deployment back.
+- Which two release strategies does a Deployment support by itself, and what do you need for a canary? — **Answer:** `RollingUpdate` and `Recreate`. A canary needs traffic control from Argo Rollouts, Flagger, a service mesh or Gateway API weights.
+- What is the difference between continuous delivery and continuous deployment? — **Answer:** With continuous delivery every change is ready to release but a person approves the production step. With continuous deployment that step is automatic too.
+- A pod is `Pending`. Why is `kubectl logs` the wrong command? — **Answer:** No container has started, so there are no logs. `kubectl describe pod` shows the scheduling events with the reason.
+- Name one thing Helm does that Kustomize does not. — **Answer:** Helm tracks releases and their history, so it can roll back. It also packages and versions charts for sharing. Kustomize only transforms YAML.
 
 ---
 
-## Part 4 — Cloud Native Architecture (12%, 20 min)
+## Part 4 — Cloud Native Architecture (12%, 25 min)
 
 Official topics: observability, cloud native ecosystem and principles, community and collaboration.
 
@@ -671,6 +888,27 @@ resilient, manageable and observable**, and with automation allow frequent, pred
 | Cluster Autoscaler | **Number of nodes** | Pods that cannot be scheduled; nodes that are underused |
 | Karpenter | **Nodes**, choosing instance types directly | Pending pods |
 | KEDA | **Number of pods**, including down to zero | Events: queue length, Kafka lag, cron, many more |
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:               # what to scale
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70   # percent of the CPU request
+```
 
 Horizontal = more copies. Vertical = bigger copies.
 
@@ -855,18 +1093,27 @@ Falco, SPIFFE and SPIRE, Rook, Vitess, TiKV, TUF, KEDA.
 **Trap:** Grafana, Terraform, Docker, Jenkins, Elasticsearch and Kafka are widely used in cloud
 native stacks but are **not** CNCF projects.
 
+### Check yourself
+
+- Traffic doubles. The HPA adds pods, but some stay `Pending`. Which component fixes that? — **Answer:** The Cluster Autoscaler (or Karpenter), which adds nodes when pods cannot be scheduled. The HPA only changes the pod count.
+- Is OpenTelemetry a place to store and view traces? — **Answer:** No. It is a standard with SDKs and a Collector for producing and exporting telemetry. Storage and display are done by a backend such as Jaeger or Prometheus.
+- How does Prometheus get metrics from a job that runs for ten seconds? — **Answer:** The job pushes to the Pushgateway, and Prometheus scrapes the Pushgateway. Prometheus itself always pulls.
+- Who decides whether a CNCF project moves from Incubating to Graduated? — **Answer:** The Technical Oversight Committee (TOC). The Governing Board handles budget and legal matters, not technical decisions.
+- An SLO is 99.9% successful requests. What is the error budget, and what is it for? — **Answer:** 0.1% of requests may fail. While budget remains the team can release; when it is spent, work shifts to reliability.
+- Which of these are CNCF projects: Prometheus, Grafana, Terraform, Helm? — **Answer:** Prometheus and Helm. Grafana and Terraform are widely used with Kubernetes but are not CNCF projects.
+
 ---
 
 ## Part 5 — Last-minute sheet (5 min)
 
-**Who does what**
+### Who does what
 
 - Stores state: **etcd**. Talks to etcd: only the **API server**.
 - Picks the node: **scheduler**. Starts the container: **kubelet** through the **runtime**.
 - Creates replacement pods: **controllers**. Implements Service IPs: **kube-proxy**.
 - Pod IPs: **CNI**. Names: **CoreDNS**. Volumes: **CSI**. Runtime: **CRI**. Image format: **OCI**.
 
-**Pairs that get confused**
+### Pairs that get confused
 
 | This | Not that |
 |------|----------|
@@ -892,9 +1139,11 @@ native stacks but are **not** CNCF projects.
 | `emptyDir` → dies with the pod | PVC → outlives the pod |
 | PV → cluster-scoped | PVC → namespaced |
 
-**Numbers**
+### Numbers
 
 - NodePort range: 30000–32767
+- etcd: 3 members survive 1 failure, 5 survive 2
+- `:latest` or no tag: `imagePullPolicy` defaults to `Always`
 - Default termination grace period: 30 seconds
 - Rolling update defaults: `maxSurge` 25%, `maxUnavailable` 25%
 - etcd members: 3 or 5
@@ -905,7 +1154,7 @@ native stacks but are **not** CNCF projects.
 - Pod Security Standards: Privileged, Baseline, Restricted
 - QoS classes: Guaranteed, Burstable, BestEffort
 
-**In the exam**
+### In the exam
 
 - Read the last sentence of the question first; it says what is being asked.
 - Watch for "NOT", "best", "first" and "default".

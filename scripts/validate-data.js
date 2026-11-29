@@ -193,7 +193,30 @@ for (const [certKey, rev] of Object.entries(DATA.revision || {})) {
     if (!p.title) errors.push(`${where}: missing title`);
     if (!Number.isInteger(p.minutes) || p.minutes <= 0) errors.push(`${where}: minutes must be a positive integer`);
     if (!Number.isInteger(p.weight) || p.weight < 0 || p.weight > 100) errors.push(`${where}: weight must be 0..100`);
-    checkMarkdown(where, p.body);
+    if (!Array.isArray(p.lead)) errors.push(`${where}: lead must be an array of lines`);
+    else if (p.lead.length) checkMarkdown(`${where} lead`, p.lead);
+    const sKeys = new Set();
+    if (!Array.isArray(p.sections) || !p.sections.length) errors.push(`${where}: no sections`);
+    for (const x of p.sections || []) {
+      const at = `${where}/${x.key}`;
+      if (!KEY_RE.test(x.key || "")) errors.push(`${at}: section key must match ${KEY_RE}`);
+      if (sKeys.has(x.key)) errors.push(`${at}: duplicate section key`);
+      sKeys.add(x.key);
+      if (!x.title) errors.push(`${at}: missing title`);
+      checkMarkdown(at, x.body);
+      // "Go deeper" links must point at study guide topics that exist.
+      for (const ref of x.more || []) {
+        const [d, t] = String(ref).split("/");
+        const doc = (DATA.docs[certKey] || {})[d];
+        if (!doc || !doc.topics.some((k) => k.key === t)) errors.push(`${at}: more "${ref}" is not a study guide topic`);
+      }
+      if (!Array.isArray(x.more)) errors.push(`${at}: more must be an array`);
+    }
+    if (!Array.isArray(p.quiz)) errors.push(`${where}: quiz must be an array`);
+    for (const qa of p.quiz || []) {
+      if (!Array.isArray(qa) || qa.length !== 2 || !qa[0] || !qa[1]) errors.push(`${where}: malformed quiz entry`);
+      else checkMarkdown(`${where} quiz`, qa);
+    }
   }
 }
 
