@@ -359,7 +359,23 @@ kbd { font: .8rem var(--mono); background: var(--surface-2); border: 1px solid v
 .topic-card:hover, .pager:hover { border-color: var(--accent); }
 .topic-card .name, .pager .name { font-weight: 700; }
 .rev-parts { margin: 16px 0 24px; }
+.rev-parts .chip { flex: none; }
 .rev-parts .chip .num { font-weight: 400; }
+.rev-toc { margin-top: 20px; padding: 14px 16px; }
+.rev-toc-title { font-size: 1rem; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rev-toc-list { list-style: none; margin: 8px 0 0; padding: 0; columns: 2; column-gap: 16px; }
+.rev-toc-list li { break-inside: avoid; }
+.rev-toc p { margin-top: 12px; }
+.rev-sec { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--border); }
+.rev-sec:focus { outline: none; }
+.rev-sec-title { font-size: 1.3rem; }
+.rev-foot {
+  display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-top: 20px;
+  padding: 10px 14px; background: var(--surface-2); border-radius: 10px;
+}
+.rev-done { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
+.rev-done input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.rev-foot > .link:last-child { margin-left: auto; }
 .doc-pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 32px; }
 .pager.next { text-align: right; align-items: flex-end; }
 
@@ -434,6 +450,14 @@ legend.mock-text > .small { display: block; font-weight: 400; margin-bottom: 4px
 @media (max-width: 760px) {
   .prose td:first-child code { white-space: normal; }
   .prose table:has(th:nth-child(3)) { min-width: 520px; }
+  /* Revision tables have at most three short columns: let them fit the screen instead of scrolling. */
+  .rev .prose table:has(th:nth-child(3)) { min-width: 0; }
+  .rev .prose th { white-space: normal; }
+  .rev .prose td code { overflow-wrap: anywhere; }
+  .rev .prose th, .rev .prose td { padding: 8px 9px; }
+  .rev-parts { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .rev-toc-list { columns: 1; }
+  .rev-foot > .link:last-child { margin-left: 0; }
   .doc-title { font-size: 1.4rem; }
   .doc-pager { grid-template-columns: minmax(0, 1fr); }
   .pager.next { text-align: left; align-items: flex-start; }

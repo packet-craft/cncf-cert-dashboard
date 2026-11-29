@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var KEY = { done: "cncf-dash:v1:done", known: "cncf-dash:v1:known", ui: "cncf-dash:v1:ui", mock: "cncf-dash:v1:mock", mockHist: "cncf-dash:v1:mock-hist" };
+  var KEY = { done: "cncf-dash:v1:done", known: "cncf-dash:v1:known", ui: "cncf-dash:v1:ui", mock: "cncf-dash:v1:mock", mockHist: "cncf-dash:v1:mock-hist", rev: "cncf-dash:v1:rev" };
   var VIEWS = [["overview", "Overview"], ["learn", "Study Guide"], ["revision", "Quick Revision"], ["checklist", "Checklist"], ["cheats", "Cheat Sheet"], ["flashcards", "Flashcards"], ["mock", "Mock Test"], ["resources", "Resources"]];
   var PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
   var MAX_IMPORT_BYTES = 1024 * 1024;
@@ -41,6 +41,14 @@
   Object.keys(MOCKS).forEach(function (certKey) {
     MOCKS[certKey].forEach(function (t) {
       t.questions = t.questions.map(function (q) { return { domain: q[0], q: q[1], o: q[2], why: q[3], code: q[4] || null }; });
+    });
+  });
+  // Quick revision: every section gets an id, so that "read" marks survive only while the section exists.
+  var REVISION = DATA.revision || {}, REV_IDS = new Set();
+  Object.keys(REVISION).forEach(function (certKey) {
+    if (!own(DATA.certs, certKey)) return;
+    REVISION[certKey].parts.forEach(function (p) {
+      p.sections.forEach(function (x) { REV_IDS.add(certKey + ":" + p.key + ":" + x.key); });
     });
   });
   function mockTests(certKey) { return own(MOCKS, certKey) && own(DATA.certs, certKey) ? MOCKS[certKey] : []; }
@@ -118,6 +126,7 @@
     view: VIEWS.some(function (v) { return v[0] === ui.view; }) ? ui.view : "overview",
     done: idSet(read(KEY.done), ITEM_IDS),
     known: idSet(read(KEY.known), CARD_IDS),
+    revDone: idSet(read(KEY.rev), REV_IDS),
     filters: { domain: "all", priority: "all", week: "all", q: "", hideDone: false },
     doc: { domain: null, topic: null, q: "" },
     rev: { part: null },
@@ -134,6 +143,7 @@
   }
   function saveUi() { return save(KEY.ui, { cert: state.cert, view: state.view, theme: currentTheme() }); }
   function saveDone() { return save(KEY.done, Array.from(state.done)); }
+  function saveRevDone() { return save(KEY.rev, Array.from(state.revDone)); }
   function saveKnown() { return save(KEY.known, Array.from(state.known)); }
   function saveRun() { return save(KEY.mock, state.mock.run); }
   function saveHist() { return save(KEY.mockHist, state.mock.hist); }
@@ -436,12 +446,53 @@
 
   // ---------- quick revision ----------
   // One page per part, so that a two-hour read can be done in sittings and each part can be linked.
-  function revParts(cert) { var r = (DATA.revision || {})[cert.key]; return r ? r.parts : []; }
+  // The reader ticks each section when it is read; that is how the page knows where to continue.
+  function revParts(cert) { return own(REVISION, cert.key) ? REVISION[cert.key].parts : []; }
+  function revId(cert, p, sec) { return cert.key + ":" + p.key + ":" + sec.key; }
+  function revRead(cert, p) { return p.sections.filter(function (x) { return state.revDone.has(revId(cert, p, x)); }).length; }
+  function revNext(cert, p) { return p.sections.filter(function (x) { return !state.revDone.has(revId(cert, p, x)); })[0] || null; }
+  // With no part chosen, open the first one that still has unread sections.
   function currentPart(cert) {
     var parts = revParts(cert);
-    var p = parts.filter(function (x) { return x.key === state.rev.part; })[0] || parts[0] || null;
+    var p = parts.filter(function (x) { return x.key === state.rev.part; })[0] ||
+      parts.filter(function (x) { return revNext(cert, x); })[0] || parts[0] || null;
     state.rev.part = p ? p.key : null;
     return p;
+  }
+  function revChips(cert, p) {
+    return revParts(cert).map(function (x, i) {
+      var read = revRead(cert, x), all = read === x.sections.length;
+      return '<button class="chip" type="button" data-rev="' + esc(x.key) + '" aria-pressed="' + (x === p) + '">' +
+        (i + 1) + '. ' + esc(x.title) + ' <span class="num">· ' + (all ? "read" : read ? read + "/" + x.sections.length + " read" : x.minutes + " min") + '</span></button>';
+    }).join("");
+  }
+  function revToc(cert, p) {
+    var next = revNext(cert, p), read = revRead(cert, p);
+    return '<h3 class="rev-toc-title">In this part <span class="small muted num">' + read + ' of ' + p.sections.length + ' read</span></h3>' +
+      '<ol class="rev-toc-list">' + p.sections.map(function (x) {
+        return '<li><button type="button" class="doc-link" data-rev-sec="' + esc(x.key) + '">' + tick(state.revDone.has(revId(cert, p, x))) +
+          '<span>' + esc(x.title) + '</span></button></li>';
+      }).join("") + '</ol>' +
+      (read && next ? '<p><button type="button" class="btn ghost" data-rev-sec="' + esc(next.key) + '">Continue at ' + esc(next.title) + '</button></p>' : "");
+  }
+  function topicByRef(cert, ref) {
+    var r = ref.split("/"), d = cert.domains.filter(function (x) { return x.key === r[0] && x.doc; })[0];
+    return d ? d.doc.topics.filter(function (t) { return t.key === r[1]; })[0] || null : null;
+  }
+  function revSection(cert, p, x) {
+    var id = revId(cert, p, x), done = state.revDone.has(id);
+    var more = x.more.map(function (ref) {
+      var t = topicByRef(cert, ref);
+      return t ? '<button type="button" class="link" data-doc="' + esc(ref) + '">' + esc(t.title) + '</button>' : "";
+    }).filter(Boolean);
+    return '<section class="rev-sec" id="rev-' + esc(x.key) + '" tabindex="-1">' +
+      '<h3 class="rev-sec-title">' + esc(x.title) + '</h3>' +
+      '<div class="prose">' + md(x.body) + '</div>' +
+      '<div class="rev-foot small">' +
+        '<label class="rev-done"><input type="checkbox" data-rev-done="' + esc(id) + '"' + (done ? " checked" : "") + '> I have read this section</label>' +
+        (more.length ? '<span class="muted">Go deeper in the study guide: ' + more.join(", ") + '</span>' : "") +
+        '<button type="button" class="link" data-rev-sec="top">Back to the section list</button>' +
+      '</div></section>';
   }
   function renderRevision(cert) {
     var parts = revParts(cert), p = currentPart(cert);
@@ -461,14 +512,17 @@
     };
     return '<article class="doc rev">' +
       '<p class="crumbs small muted num">' + esc(cert.name) + ' quick revision · ' + parts.length + ' parts · about ' + total + ' minutes</p>' +
-      (idx === 0 ? '<div class="prose">' + md(DATA.revision[cert.key].intro) + '</div>' : "") +
-      '<nav class="chips rev-parts" aria-label="Revision parts">' + parts.map(function (x, i) {
-        return '<button class="chip" type="button" data-rev="' + esc(x.key) + '" aria-pressed="' + (x === p) + '">' +
-          (i + 1) + '. ' + esc(x.title) + ' <span class="num">· ' + x.minutes + ' min</span></button>';
-      }).join("") + '</nav>' +
+      (idx === 0 ? '<div class="prose">' + md(REVISION[cert.key].intro) + '</div>' : "") +
+      '<nav id="revParts" class="chips rev-parts" aria-label="Revision parts">' + revChips(cert, p) + '</nav>' +
       '<h2 class="doc-title">' + esc(p.title) + (p.weight ? ' <span class="badge accent num">' + p.weight + '% of the exam</span>' : "") + '</h2>' +
       '<p class="small muted num">Part ' + (idx + 1) + ' of ' + parts.length + ' · about ' + p.minutes + ' minutes</p>' +
-      '<div class="prose">' + md(p.body) + '</div>' +
+      (p.lead.length ? '<div class="prose">' + md(p.lead) + '</div>' : "") +
+      '<nav id="revToc" class="card rev-toc" aria-label="Sections in this part" tabindex="-1">' + revToc(cert, p) + '</nav>' +
+      p.sections.map(function (x) { return revSection(cert, p, x); }).join("") +
+      (p.quiz.length ? '<h3 class="doc-sub">Check yourself</h3>' +
+        '<p class="small muted">Answer in your head first, then open the answer.</p><div class="quiz">' + p.quiz.map(function (qa) {
+          return '<details><summary>' + inline(qa[0]) + '</summary><p>' + inline(qa[1]) + '</p></details>';
+        }).join("") + '</div>' : "") +
       '<div class="doc-pager">' + pager(prev, false) + pager(next, true) + '</div>' +
       (next ? "" : '<p class="doc-actions"><button type="button" class="btn" data-view="mock">Take a mock test</button></p>') +
     '</article>';
@@ -933,6 +987,11 @@
       openDoc(d.doc);
     } else if (d.rev) {
       state.rev.part = d.rev; render(); window.scrollTo(0, 0);
+    } else if (d.revSec) {
+      // The address is used for routing, so sections are reached by scrolling, not by #anchors.
+      var target = d.revSec === "top" ? $("#revToc") : document.getElementById("rev-" + d.revSec);
+      if (target) { target.scrollIntoView({ block: "start" }); target.focus({ preventScroll: true }); }
+      return;
     } else if (d.gotoDomain) {
       resetFilters(); state.filters.domain = d.gotoDomain; state.view = "checklist"; saveUi(); render();
       window.scrollTo(0, 0);
@@ -999,8 +1058,8 @@
     } else if (t.id === "importBtn") {
       $("#importInput").click();
     } else if (t.id === "resetBtn") {
-      if (!confirm("Clear all checklist progress, known flashcards and mock test results for every certification? This cannot be undone.")) return;
-      state.done.clear(); state.known.clear();
+      if (!confirm("Clear all checklist progress, known flashcards, mock test results and quick revision marks for every certification? This cannot be undone.")) return;
+      state.done.clear(); state.known.clear(); state.revDone.clear(); saveRevDone();
       state.mock.run = null; state.mock.result = null; state.mock.hist = {};
       saveDone(); saveKnown(); saveRun(); saveHist();
       render();
@@ -1024,6 +1083,15 @@
         return;
       }
       render();
+    } else if (d.revDone) {
+      if (!REV_IDS.has(d.revDone)) return;
+      if (t.checked) state.revDone.add(d.revDone); else state.revDone.delete(d.revDone);
+      saveRevDone();
+      // Keep the page (and any opened answers) in place; refresh only what shows progress.
+      var rc = DATA.certs[state.cert], rp = currentPart(rc);
+      $("#revParts").innerHTML = revChips(rc, rp);
+      $("#revToc").innerHTML = revToc(rc, rp);
+      return;
     } else if ("docSelect" in d) {
       openDoc(t.value);
       return;
@@ -1101,9 +1169,10 @@
 
   // Keep several open tabs in step instead of letting them overwrite each other.
   window.addEventListener("storage", function (e) {
-    if (e.key !== null && e.key !== KEY.done && e.key !== KEY.known) return;
+    if (e.key !== null && e.key !== KEY.done && e.key !== KEY.known && e.key !== KEY.rev) return;
     state.done = idSet(read(KEY.done), ITEM_IDS);
     state.known = idSet(read(KEY.known), CARD_IDS);
+    state.revDone = idSet(read(KEY.rev), REV_IDS);
     render();
   });
 

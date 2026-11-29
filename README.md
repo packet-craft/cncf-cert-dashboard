@@ -27,7 +27,7 @@ flashcards, so everything needed to prepare is in one place:
 - **CLI cheat sheet** — searchable, copy-to-clipboard commands for `kubectl`, `kubeadm`, `etcdctl`, `crictl` and security tooling (Trivy, kube-bench, kubescape, Cosign, Falco).
 - **Flashcards** — exam-style cards for concepts, definitions and commands: pick one of four options and see the right answer with an explanation (cards without options reveal their answer on request), with a filter by exam domain, shuffle, "mark as known" and keyboard shortcuts (`←`, `→`, `K`).
 - **Mock tests** — timed practice in the exam format. KCNA has two tests of 60 questions each, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload.
-- **Quick revision** — the whole KCNA exam in one two-hour read-through, one part per domain, with the usual exam traps marked.
+- **Quick revision** — the whole KCNA exam in one two-hour read-through, one part per domain, with the usual exam traps marked, self-check questions, links into the study guide and a "read" tick per section so you can stop and continue.
 - **Resources** — curated free and open-source courses, repositories, labs and references for each certification.
 - Light and dark themes, mobile layout, progress export/import as JSON.
 
@@ -91,9 +91,12 @@ a guide, that every checklist item is covered by a topic and that the Markdown i
 ### Editing the quick revision
 
 Each file in [`assets/js/revision/`](assets/js/revision/) holds the quick revision for one
-certification: an intro and a list of parts, each with a title, exam weight, reading time and a
-body in the same Markdown subset as the study guide. `docs/KCNA_REVISION.md` holds the same text
-for reading outside the dashboard, so change both. To add a revision for another certification,
+certification: an intro and a list of parts, each with a title, exam weight, reading time,
+sections and "check yourself" questions. A section has a body in the same Markdown subset as the
+study guide and a `more` list of study guide topics (`<domain>/<topic>`) that it links to. Readers
+tick sections as read, and the ticks are stored by section key, so do not rename a key once it is
+published. `docs/KCNA_REVISION.md` holds the same text for reading outside the dashboard, so change
+both. The ticks are stored in the browser but are not part of the progress export. To add a revision for another certification,
 create `assets/js/revision/<cert>.js` and add its `<script>` tag to `index.html`.
 
 ### Editing mock tests
