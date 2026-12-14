@@ -39,20 +39,26 @@ Request → Authentication → Authorization → Mutating admission → Schema v
 ```
 
 - **Authentication:** X.509 client certificates, ServiceAccount tokens (bound, short-lived,
-  projected), OIDC. Kubernetes has no user objects; `system:anonymous` should be disabled or
-  tightly restricted.
+  projected), OIDC. Kubernetes has no user objects. Anonymous access is **on by default**: a
+  request with no credentials becomes `system:anonymous` and normally gets a `403`; a request
+  with invalid credentials gets a `401` and is never treated as anonymous.
 - **Authorization modes:** `Node`, `RBAC` (standard), `Webhook`, ABAC (legacy). Never
-  `AlwaysAllow`.
-- **Admission:** built-in controllers (`NodeRestriction`, `PodSecurity`), webhooks,
-  `ValidatingAdmissionPolicy` (CEL, in-process).
+  `AlwaysAllow`. The first authorizer that allows or denies decides; RBAC never denies, and
+  `system:masters` bypasses authorization altogether.
+- **Admission:** built-in controllers (`PodSecurity` is on by default, `NodeRestriction` is
+  not), webhooks, `ValidatingAdmissionPolicy` (CEL, in-process). Admission never sees read
+  requests and does not re-check existing objects.
+- **Outside the API server:** static pod manifests, the kubelet API (10250), etcd and the
+  container runtime socket are not covered by authentication, authorization, admission or the
+  audit log of the API server.
 
 ### Component hardening
 
 | Component | Key settings |
 |-----------|--------------|
 | kube-apiserver | `--anonymous-auth=false`, `--authorization-mode=Node,RBAC`, audit logging on, `--encryption-provider-config` set, `NodeRestriction` enabled |
-| etcd | Client and peer TLS, reachable only from the API server, encryption at rest, backed-up and access-controlled data dir |
-| kubelet | `--anonymous-auth=false`, `--authorization-mode=Webhook`, read-only port (10255) disabled, certificate rotation |
+| etcd | Client and peer TLS, reachable only from the API server, encryption at rest (configured on the API server; first provider encrypts; prefer KMS v2), backed-up and access-controlled data dir |
+| kubelet | `--anonymous-auth=false`, `--authorization-mode=Webhook` (its own defaults are anonymous access and `AlwaysAllow`), read-only port (10255) disabled, certificate rotation |
 | controller-manager / scheduler | Bind to localhost, profiling off; controller-manager: `--use-service-account-credentials=true` |
 | kube-proxy / CNI | Keep patched; the CNI must actually enforce NetworkPolicy |
 
@@ -82,7 +88,13 @@ rules:
 | `create` pods | Mount any Secret or ServiceAccount in the namespace |
 | `get`/`list`/`watch` secrets | `list` returns Secret contents too |
 | `create` on `serviceaccounts/token` | Mint tokens for more-privileged accounts |
-| `nodes/proxy`, `pods/exec` | Run commands in other workloads |
+| `nodes/proxy`, `pods/exec` | Run commands in other workloads; even `get` on `nodes/proxy` is not read-only |
+| Approve CertificateSigningRequests | Issue a client certificate for any user or group |
+| `patch` namespaces | Change or remove Pod Security Admission labels |
+
+The built-in `view` role excludes Secrets (but includes ConfigMaps); `edit` includes Secrets,
+`pods/exec` and running pods as any ServiceAccount in the namespace. A RoleBinding that
+references a ClusterRole grants it only in the binding's namespace.
 
 Audit with:
 
@@ -96,8 +108,8 @@ kubectl auth can-i create pods --as=jane -n dev
 | Level | Meaning |
 |-------|---------|
 | **Privileged** | Unrestricted. For trusted system workloads only. |
-| **Baseline** | Blocks known privilege escalations: no `privileged`, no host namespaces, no `hostPath`, limited capabilities. |
-| **Restricted** | Hardening best practice: adds `runAsNonRoot`, `allowPrivilegeEscalation: false`, drop `ALL` capabilities, seccomp `RuntimeDefault`. |
+| **Baseline** | Blocks known privilege escalations: no `privileged`, no host namespaces, no `hostPath`, no host ports, no added capabilities beyond a default list. Still allows root, the default capabilities (including `NET_RAW`) and an unset seccomp profile. |
+| **Restricted** | Hardening best practice: adds `runAsNonRoot`, `allowPrivilegeEscalation: false`, drop `ALL` capabilities (only `NET_BIND_SERVICE` may be added), an explicit seccomp profile (`RuntimeDefault` or `Localhost`), a short list of volume types. Does **not** require a read-only root filesystem or resource limits. |
 
 Enforced by **Pod Security Admission** through namespace labels (PodSecurityPolicy was removed in
 v1.25):
@@ -110,6 +122,9 @@ kubectl label ns dev \
 ```
 
 `enforce` rejects pods, `warn` shows a client warning, `audit` annotates the audit log.
+`enforce` applies to Pod objects only: a violating Deployment is accepted and its ReplicaSet then
+fails to create pods. Pods that already run are not removed when a label is tightened. Anyone
+who can `patch` the namespace can change the labels. Pod Security Admission never mutates.
 
 A pod that passes **Restricted**:
 
@@ -159,7 +174,10 @@ spec:
 ```
 
 Remember to allow DNS egress (UDP/TCP 53) after a default-deny egress policy. Two selectors in one
-`from` entry are ANDed; separate entries are ORed.
+`from` entry are ANDed; separate entries are ORed. A policy without `policyTypes` covers ingress
+only, unless it has an `egress` section. A connection must be allowed at both ends: the client's
+egress and the server's ingress. Traffic from a pod's own node is always allowed, policies
+cannot deny, name a Service or a DNS name, or apply cluster-wide, and they do not encrypt.
 
 ## 6. Container and workload security
 
@@ -171,7 +189,10 @@ Remember to allow DNS egress (UDP/TCP 53) after a default-deny egress policy. Tw
 - **Sandboxing:** gVisor (user-space kernel), Kata Containers (lightweight VMs), selected with
   `RuntimeClass`.
 - **Secrets:** base64 only by default. Enable encryption at rest (prefer a KMS provider), restrict
-  RBAC, prefer mounted files over environment variables, consider an external store.
+  RBAC, prefer mounted files over environment variables, consider an external store. Encryption
+  at rest does not stop a reader with RBAC rights or the kubelet of a node that runs the pod.
+  Sealed Secrets and the External Secrets Operator still create ordinary Secrets in etcd; the
+  Secrets Store CSI Driver mounts values without creating one.
 - **ServiceAccounts:** one per workload, `automountServiceAccountToken: false` when the API is not
   needed.
 - **Resource controls:** requests/limits, `LimitRange`, `ResourceQuota` to contain denial of service.
@@ -190,7 +211,9 @@ Enable on the API server with `--audit-policy-file` and `--audit-log-path` (or a
 | `RequestResponse` | Metadata + request and response bodies |
 
 Stages: `RequestReceived`, `ResponseStarted`, `ResponseComplete`, `Panic`. Rules are evaluated top
-to bottom; the first match wins.
+to bottom; the first match wins. A request that matches no rule is not logged, and without a
+policy file nothing is logged. An `exec` appears as one event; the commands typed in the session
+do not. Kubernetes Events are not an audit trail (kept for about an hour).
 
 ```yaml
 apiVersion: audit.k8s.io/v1
@@ -226,8 +249,11 @@ rules:
   movement → impact.
 - **Typical attack paths:** exposed dashboard or kubelet; stolen ServiceAccount token; privileged
   pod or `hostPath` mount to escape to the node; reading Secrets from etcd; crypto-mining for impact.
-- **Supply chain:** SLSA (build provenance levels), SBOM, in-toto attestations, admission-time
-  signature verification.
+- **Supply chain:** SLSA (build provenance levels: L1 provenance exists, L2 signed by a hosted
+  build platform, L3 hardened and isolated builds), SBOM (what is inside), in-toto attestations,
+  admission-time signature verification. A signature proves origin and integrity, not the
+  absence of vulnerabilities, and a keyless signature is only meaningful when the expected
+  signer identity is checked.
 - **Compliance frameworks:**
 
   | Framework | Scope |
@@ -245,15 +271,20 @@ rules:
 
 - **Client security:** a kubeconfig can hold client certificates, keys or tokens. Restrict its file
   permissions, prefer short-lived credentials (OIDC or exec plugins) over static tokens, and never
-  commit it. `kubectl create token` issues time-bound ServiceAccount tokens.
+  commit it. `kubectl create token` issues time-bound ServiceAccount tokens. Client certificates
+  cannot be revoked. kubeadm's `super-admin.conf` is in `system:masters`; `admin.conf` gets
+  `cluster-admin` through an RBAC binding for the group `kubeadm:cluster-admins`.
 - **Storage:** `hostPath` exposes the node filesystem and is forbidden by the Baseline profile.
   Use `fsGroup` and read-only mounts to limit what a pod can do with a volume, and encrypt
   persistent data at the storage layer.
-- **PKI:** the cluster CA signs the certificates that the API server, kubelets, etcd and clients
-  use to authenticate each other. Whoever holds the CA key can mint any identity. Rotate
-  certificates before expiry (`kubeadm certs check-expiration`).
+- **PKI:** kubeadm creates three CAs (cluster, etcd, front proxy); the key of any of them gives
+  full control. `sa.key` and `sa.pub` are a key pair for signing and verifying ServiceAccount
+  tokens, not certificates. CA certificates last 10 years, other certificates 1 year. Rotate
+  before expiry (`kubeadm certs check-expiration`, `kubeadm certs renew`). Kubelet client
+  certificate requests are approved automatically; serving certificate requests are not.
 - **Service mesh:** mutual TLS between workloads gives encryption in transit and a verifiable
   workload identity; authorization policies then say which identity may call which service.
+  Strict mTLS without authorization policies still lets every meshed workload call every other.
 - **Connectivity:** terminate TLS at the ingress or gateway, expose as little as possible
   (ClusterIP by default), and control egress — including the cloud metadata API at
   `169.254.169.254`, which can hand node credentials to a compromised pod.
