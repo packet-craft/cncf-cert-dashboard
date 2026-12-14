@@ -19,6 +19,11 @@ const REV_DIR = path.join(__dirname, "../assets/js/revision");
 const revFiles = fs.readdirSync(REV_DIR).filter((f) => f.endsWith(".js")).sort();
 for (const f of revFiles) require(path.join(REV_DIR, f));
 
+// The Dockerfile lab sets DATA.lab.
+const LABS_DIR = path.join(__dirname, "../assets/js/labs");
+const labFiles = fs.readdirSync(LABS_DIR).filter((f) => f.endsWith(".js")).sort();
+for (const f of labFiles) require(path.join(LABS_DIR, f));
+
 const errors = [];
 const PRIORITIES = ["high", "medium", "low"];
 const TYPES = ["concept", "definition", "command"];
@@ -220,6 +225,53 @@ for (const [certKey, rev] of Object.entries(DATA.revision || {})) {
   }
 }
 
+// ---------- Dockerfile lab ----------
+// Each flaw must point at real lines, no line may belong to two flaws, and notes may only sit on
+// clean lines. The bonus question follows the mock test rule: four options, the first is correct.
+const lab = DATA.lab || { levels: [], ranks: [] };
+if (!lab.intro) errors.push("lab: missing intro");
+if (!Array.isArray(lab.ranks) || !lab.ranks.length || lab.ranks[0][0] !== 0) errors.push("lab: ranks must start at 0");
+(lab.ranks || []).forEach((r, i) => {
+  if (!Array.isArray(r) || r.length !== 2 || !Number.isInteger(r[0]) || r[0] < 0 || r[0] > 100 || !r[1]) errors.push(`lab: malformed rank ${i}`);
+  else if (i && r[0] <= lab.ranks[i - 1][0]) errors.push(`lab: ranks must rise (${r[1]})`);
+});
+const labKeys = new Set();
+for (const l of lab.levels) {
+  const where = `lab/${l.key}`;
+  if (!KEY_RE.test(l.key || "")) errors.push(`${where}: level key must match ${KEY_RE}`);
+  if (labKeys.has(l.key)) errors.push(`${where}: duplicate level key`);
+  labKeys.add(l.key);
+  for (const f of ["stage", "kind", "title", "story"]) if (!l[f] || typeof l[f] !== "string") errors.push(`${where}: missing ${f}`);
+  for (const f of ["lines", "fixed"]) {
+    if (!Array.isArray(l[f]) || !l[f].length || l[f].some((x) => typeof x !== "string")) errors.push(`${where}: ${f} must be a non-empty array of strings`);
+  }
+  const lines = Array.isArray(l.lines) ? l.lines : [], used = new Set();
+  if (!Array.isArray(l.flaws) || !l.flaws.length) errors.push(`${where}: no flaws`);
+  (l.flaws || []).forEach((f, i) => {
+    const at = `${where} flaw ${i + 1}`;
+    for (const k of ["title", "why", "fix", "hint"]) if (!f[k] || typeof f[k] !== "string") errors.push(`${at}: missing ${k}`);
+    const targets = Array.isArray(f.at) ? f.at : [f.at];
+    if (!targets.length) errors.push(`${at}: no target`);
+    for (const t of targets) {
+      if (t !== "missing" && (!Number.isInteger(t) || t < 0 || t >= lines.length || lines[t] === "")) errors.push(`${at}: target ${t} is not a line of the file`);
+      if (t === "missing" && targets.length > 1) errors.push(`${at}: "missing" cannot be combined with lines`);
+      if (used.has(t)) errors.push(`${at}: target ${t} already belongs to another flaw`);
+      used.add(t);
+    }
+  });
+  for (const k of Object.keys(l.notes || {})) {
+    const n = Number(k);
+    if (!Number.isInteger(n) || n < 0 || n >= lines.length || lines[n] === "") errors.push(`${where}: note ${k} is not a line of the file`);
+    else if (used.has(n)) errors.push(`${where}: note ${k} sits on a flawed line`);
+    if (!l.notes[k] || typeof l.notes[k] !== "string") errors.push(`${where}: note ${k} is empty`);
+  }
+  const q = l.q;
+  if (!Array.isArray(q) || q.length !== 3 || !q[0] || !q[2] || !Array.isArray(q[1]) || q[1].length !== 4 || q[1].some((o) => !o || typeof o !== "string") || new Set(q[1]).size !== 4) {
+    errors.push(`${where}: q must be [question, four distinct options, explanation]`);
+  }
+}
+if (labFiles.length && !lab.levels.length) errors.push("lab: no levels");
+
 // Every guide file must be loaded by the page, and vice versa.
 const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
 const loaded = (html.match(/assets\/js\/docs\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
@@ -229,9 +281,12 @@ if (loadedMocks.join() !== mockFiles.join()) errors.push(`index.html loads mocks
 const loadedRev = (html.match(/assets\/js\/revision\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
 if (loadedRev.join() !== revFiles.join()) errors.push(`index.html loads revisions [${loadedRev}] but assets/js/revision has [${revFiles}]`);
 
+const loadedLabs = (html.match(/assets\/js\/labs\/[^"]+\.js/g) || []).map((p) => path.basename(p)).sort();
+if (loadedLabs.join() !== labFiles.join()) errors.push(`index.html loads labs [${loadedLabs}] but assets/js/labs has [${labFiles}]`);
+
 if (errors.length) {
   console.error(errors.join("\n"));
   process.exit(1);
 }
 const items = Object.values(DATA.certs).reduce((s, c) => s + c.domains.reduce((n, d) => n + d.items.length, 0), 0);
-console.log(`OK: ${Object.keys(DATA.certs).length} certs, ${items} checklist items, ${DATA.cheats.length} cheat sections, ${DATA.flashcards.length} flashcards, ${mockQuestions} mock questions, ${revParts} revision parts, ${topicCount} guide topics (${Object.keys(DATA.docs).join(", ") || "none"})`);
+console.log(`OK: ${Object.keys(DATA.certs).length} certs, ${items} checklist items, ${DATA.cheats.length} cheat sections, ${DATA.flashcards.length} flashcards, ${mockQuestions} mock questions, ${revParts} revision parts, ${lab.levels.length} lab levels, ${topicCount} guide topics (${Object.keys(DATA.docs).join(", ") || "none"})`);

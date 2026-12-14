@@ -28,6 +28,7 @@ flashcards, so everything needed to prepare is in one place:
 - **Flashcards** — exam-style cards for concepts, definitions and commands: pick one of four options and see the right answer with an explanation (cards without options reveal their answer on request), with a filter by exam domain, shuffle, "mark as known" and keyboard shortcuts (`←`, `→`, `K`).
 - **Mock tests** — timed practice in the exam format. KCNA and KCSA each have two tests of 60 questions, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload. The KCSA tests are deliberately pitched above exam level.
 - **Quick revision** — the whole exam in one two-hour read-through for KCNA and for KCSA, one part per domain, with the usual exam traps marked, self-check questions, links into the study guide and a "read" tick per section so you can stop and continue.
+- **Dockerfile Lab** — a game for learning Dockerfile and image security: 12 levels, each a Dockerfile or build script with security problems to find by clicking the lines. Wrong clicks cost hearts, hints cost XP, every level ends with the explanation of each problem, a hardened version and a bonus question, and stars and XP add up to a rank.
 - **Resources** — curated free and open-source courses, repositories, labs and references for each certification.
 - Light and dark themes, mobile layout, progress export/import as JSON.
 
@@ -62,6 +63,7 @@ Finishing all items in a 30% domain earns 30 points; half of them earns 15. The 
 │       ├── docs/               # Study guide: one file per certification domain (kcna-fund.js, …)
 │       ├── mocks/              # Mock tests: one file per certification (kcna.js, kcsa.js)
 │       ├── revision/           # Quick revision: one file per certification (kcna.js, kcsa.js)
+│       ├── labs/               # Dockerfile Lab levels (dockerfile.js)
 │       └── app.js              # State, routing, Markdown rendering, views, events
 ├── scripts/validate-data.js    # Content sanity checks (weights, guide coverage, Markdown, etc.)
 ├── docs/                       # Study guides, resource lists and setup guide
@@ -98,6 +100,15 @@ tick sections as read, and the ticks are stored by section key, so do not rename
 published. `docs/KCNA_REVISION.md` and `docs/KCSA_REVISION.md` hold the same text for reading outside the dashboard, so change
 both the JS and the Markdown. The ticks are stored in the browser but are not part of the progress export. To add a revision for another certification,
 create `assets/js/revision/<cert>.js` and add its `<script>` tag to `index.html`.
+
+### Editing the Dockerfile Lab
+
+[`assets/js/labs/dockerfile.js`](assets/js/labs/dockerfile.js) holds the levels; its header comment
+describes the fields. A level lists the lines of a file, the flaws (each pointing at one or more
+lines, or at `"missing"` for something the file lacks), notes for clean lines that look suspicious,
+the hardened file and a bonus question whose first option is correct. Results are stored by level
+key, so do not rename a key once it is published. The lab is the same for every certification, and
+its results are stored in the browser but are not part of the progress export.
 
 ### Editing mock tests
 
