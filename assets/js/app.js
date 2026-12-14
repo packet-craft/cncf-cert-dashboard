@@ -1,8 +1,8 @@
 (function () {
   "use strict";
 
-  var KEY = { done: "cncf-dash:v1:done", known: "cncf-dash:v1:known", ui: "cncf-dash:v1:ui", mock: "cncf-dash:v1:mock", mockHist: "cncf-dash:v1:mock-hist", rev: "cncf-dash:v1:rev" };
-  var VIEWS = [["overview", "Overview"], ["learn", "Study Guide"], ["revision", "Quick Revision"], ["checklist", "Checklist"], ["cheats", "Cheat Sheet"], ["flashcards", "Flashcards"], ["mock", "Mock Test"], ["resources", "Resources"]];
+  var KEY = { done: "cncf-dash:v1:done", known: "cncf-dash:v1:known", ui: "cncf-dash:v1:ui", mock: "cncf-dash:v1:mock", lab: "cncf-dash:v1:lab", mockHist: "cncf-dash:v1:mock-hist", rev: "cncf-dash:v1:rev" };
+  var VIEWS = [["overview", "Overview"], ["learn", "Study Guide"], ["revision", "Quick Revision"], ["checklist", "Checklist"], ["cheats", "Cheat Sheet"], ["flashcards", "Flashcards"], ["mock", "Mock Test"], ["lab", "Dockerfile Lab"], ["resources", "Resources"]];
   var PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
   var MAX_IMPORT_BYTES = 1024 * 1024;
 
@@ -51,6 +51,7 @@
       p.sections.forEach(function (x) { REV_IDS.add(certKey + ":" + p.key + ":" + x.key); });
     });
   });
+  var LAB = DATA.lab && Array.isArray(DATA.lab.levels) ? DATA.lab.levels : [];
   function mockTests(certKey) { return own(MOCKS, certKey) && own(DATA.certs, certKey) ? MOCKS[certKey] : []; }
   function findTest(certKey, key) { return mockTests(certKey).filter(function (t) { return t.key === key; })[0] || null; }
 
@@ -120,6 +121,19 @@
     return out;
   }
 
+  // Best result per lab level: { <level key>: { stars: 0..3, xp } }. Anything malformed is dropped.
+  function loadLab() {
+    var raw = read(KEY.lab), out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    LAB.forEach(function (l) {
+      var b = own(raw, l.key) ? raw[l.key] : null;
+      if (!b || typeof b !== "object") return;
+      if ([0, 1, 2, 3].indexOf(b.stars) === -1 || !Number.isInteger(b.xp) || b.xp < 0 || b.xp > 1000) return;
+      out[l.key] = { stars: b.stars, xp: b.xp };
+    });
+    return out;
+  }
+
   var ui = loadUi();
   var state = {
     cert: typeof ui.cert === "string" && own(DATA.certs, ui.cert) ? ui.cert : "kcna",
@@ -134,7 +148,9 @@
     // picked: the option chosen per card; revealed: cards without options whose answer is shown;
     // perm: the shuffled option order per card. All three last for the session only.
     fc: { type: "all", domain: "all", hideKnown: false, index: 0, order: null, picked: {}, revealed: {}, perm: {} },
-    mock: { run: loadRun(), result: null, onlyWrong: false, hist: loadHist() }
+    mock: { run: loadRun(), result: null, onlyWrong: false, hist: loadHist() },
+    lab: { level: null, run: null },
+    labBest: loadLab()
   };
 
   function currentTheme() {
@@ -147,6 +163,7 @@
   function saveKnown() { return save(KEY.known, Array.from(state.known)); }
   function saveRun() { return save(KEY.mock, state.mock.run); }
   function saveHist() { return save(KEY.mockHist, state.mock.hist); }
+  function saveLab() { return save(KEY.lab, state.labBest); }
 
   function domainStats(d) {
     var done = d.items.filter(function (it) { return state.done.has(it.id); }).length;
@@ -853,6 +870,171 @@
       }).join("") + '</div>';
   }
 
+  // ---------- Dockerfile lab ----------
+  // A "spot the flaw" game. A run lasts for the session; only the best stars and XP per level
+  // are stored. target is a line index, or "missing" for something the file lacks.
+  var LAB_XP = { flaw: 10, hint: 5, bonus: 15, star: 10 }, LAB_HEARTS = 3;
+  function labLevel(key) { return LAB.filter(function (l) { return l.key === key; })[0] || null; }
+  function labMax(l) { return l.flaws.length * LAB_XP.flaw + LAB_XP.bonus + 3 * LAB_XP.star; }
+  function labBest(l) { return own(state.labBest, l.key) ? state.labBest[l.key] : { stars: 0, xp: 0 }; }
+  function labOpen(i) { return i === 0 || labBest(LAB[i - 1]).stars > 0; }
+  function labTotals() {
+    return LAB.reduce(function (t, l) {
+      var b = labBest(l);
+      return { xp: t.xp + b.xp, max: t.max + labMax(l), stars: t.stars + b.stars, done: t.done + (b.stars ? 1 : 0) };
+    }, { xp: 0, max: 0, stars: 0, done: 0 });
+  }
+  function labRank(t) {
+    var share = t.max ? t.xp / t.max * 100 : 0, ranks = DATA.lab.ranks, cur = 0;
+    ranks.forEach(function (r, i) { if (share + 1e-9 >= r[0]) cur = i; });
+    return { title: ranks[cur][1], next: ranks[cur + 1] ? { title: ranks[cur + 1][1], xp: Math.ceil(ranks[cur + 1][0] / 100 * t.max) } : null };
+  }
+  function labTargets(flaw) { return Array.isArray(flaw.at) ? flaw.at : [flaw.at]; }
+  function labFlawAt(l, target) {
+    for (var i = 0; i < l.flaws.length; i++) if (labTargets(l.flaws[i]).indexOf(target) !== -1) return i;
+    return -1;
+  }
+  function labNewRun(l) {
+    return { key: l.key, found: [], wrong: [], hints: [], hearts: LAB_HEARTS, over: false, won: false, picked: null, perm: shuffled(4), msg: null };
+  }
+  function labStars(run) {
+    if (!run.won) return 0;
+    var slips = run.wrong.length + run.hints.length;
+    return slips === 0 ? 3 : slips === 1 ? 2 : 1;
+  }
+  function labScore(run) {
+    return Math.max(0, run.found.length * LAB_XP.flaw - run.hints.length * LAB_XP.hint) +
+      labStars(run) * LAB_XP.star + (run.picked === 0 ? LAB_XP.bonus : 0);
+  }
+  function labRecord(run) {
+    var l = labLevel(run.key), b = labBest(l);
+    state.labBest[l.key] = { stars: Math.max(b.stars, labStars(run)), xp: Math.max(b.xp, labScore(run)) };
+    saveLab();
+  }
+  function labPick(target) {
+    var run = state.lab.run, l = run && labLevel(run.key);
+    if (!l || run.over) return;
+    var fi = labFlawAt(l, target);
+    if (fi !== -1) {
+      if (run.found.indexOf(fi) !== -1) return;
+      run.found.push(fi);
+      run.msg = { ok: true, text: "Found: " + l.flaws[fi].title + "." };
+      if (run.found.length === l.flaws.length) { run.over = true; run.won = true; }
+    } else {
+      if (run.wrong.indexOf(target) !== -1) return;
+      run.wrong.push(target);
+      run.hearts--;
+      var note = target === "missing" ? "Nothing important is missing from this file." : own(l.notes || {}, target) ? l.notes[target] : "This line is fine.";
+      run.msg = { ok: false, text: (target === "missing" ? "" : "Line " + (target + 1) + ": ") + note };
+      if (run.hearts <= 0) run.over = true;
+    }
+    if (run.over) labRecord(run);
+  }
+  function labHint() {
+    var run = state.lab.run, l = run && labLevel(run.key);
+    if (!l || run.over) return;
+    for (var i = 0; i < l.flaws.length; i++) {
+      if (run.found.indexOf(i) === -1 && run.hints.indexOf(i) === -1) {
+        run.hints.push(i);
+        run.msg = { ok: null, text: "Hint: " + l.flaws[i].hint };
+        return;
+      }
+    }
+    run.msg = { ok: null, text: "No hints left for this level." };
+  }
+  function labStarsHtml(n) {
+    return '<span class="lab-stars" aria-hidden="true">' + "★★★".slice(0, n) + '<span class="off">' + "★★★".slice(n) + '</span></span>' +
+      '<span class="sr-only">' + n + ' of 3 stars</span>';
+  }
+  function labFinding(f, missed) {
+    return '<li class="lab-finding' + (missed ? " missed" : "") + '"><strong>' + (missed ? "Missed: " : "") + esc(f.title) + '</strong>' +
+      '<p>' + esc(f.why) + '</p><p><span class="lab-fix">Fix</span> ' + esc(f.fix) + '</p></li>';
+  }
+  function labCode(lines) {
+    return '<pre class="mock-code"><code>' + esc(lines.join("\n")) + '</code></pre>';
+  }
+  function labListView() {
+    var t = labTotals(), rank = labRank(t), stage = null;
+    return '<div class="lab"><h2 class="sr-only">Dockerfile Lab</h2><p class="muted">' + esc(DATA.lab.intro) + '</p>' +
+      '<section class="card lab-rank"><div><p class="small muted">Rank</p><p class="lab-rank-title">' + esc(rank.title) + '</p>' +
+        '<p class="small muted num">' + (rank.next ? (rank.next.xp - t.xp) + ' XP to ' + esc(rank.next.title) : 'Highest rank reached') + '</p></div>' +
+        '<div class="lab-rank-stats"><p class="num"><strong>' + t.xp + '</strong> / ' + t.max + ' XP</p>' + bar(t.max ? t.xp / t.max * 100 : 0) +
+        '<p class="small muted num">' + t.done + ' of ' + LAB.length + ' levels · ' + t.stars + ' of ' + LAB.length * 3 + ' stars</p></div></section>' +
+      LAB.map(function (l, i) {
+        var b = labBest(l), open = labOpen(i), head = "";
+        if (l.stage !== stage) { stage = l.stage; head = (i ? '</div>' : "") + '<div class="section-head"><h2>' + esc(l.stage) + '</h2></div><div class="grid lab-levels">'; }
+        return head + '<button class="card lab-level' + (open ? "" : " locked") + '" type="button" data-lab-open="' + esc(l.key) + '"' + (open ? "" : " disabled") + '>' +
+          '<span class="small muted num">Level ' + (i + 1) + ' · ' + esc(l.kind) + '</span><span class="name">' + esc(l.title) + '</span>' +
+          (open ? '<span class="lab-level-foot">' + labStarsHtml(b.stars) + '<span class="small muted num">' + (b.xp ? b.xp + ' / ' + labMax(l) + ' XP' : plural(l.flaws.length, "problem")) + '</span></span>'
+            : '<span class="small muted">Locked: finish level ' + i + ' first</span>') + '</button>';
+      }).join("") + '</div></div>';
+  }
+  function labPlayView(l) {
+    var run = state.lab.run, idx = LAB.indexOf(l), i;
+    var hearts = "";
+    for (i = 0; i < LAB_HEARTS; i++) hearts += i < run.hearts ? "♥" : "♡";
+    function lineClass(target) {
+      var fi = labFlawAt(l, target);
+      if (fi !== -1 && run.found.indexOf(fi) !== -1) return " hit";
+      if (run.wrong.indexOf(target) !== -1) return " miss";
+      if (fi !== -1 && run.over) return " missed";
+      return "";
+    }
+    function lineState(cls) { return cls === " hit" ? "problem found" : cls === " miss" ? "not a problem" : cls === " missed" ? "problem you missed" : ""; }
+    var code = l.lines.map(function (text, n) {
+      if (text === "") return '<span class="lab-gap"></span>';
+      var cls = lineClass(n), st = lineState(cls);
+      return '<button class="lab-line' + cls + '" type="button" data-lab-line="' + n + '"' + (run.over ? ' aria-disabled="true"' : "") + '>' +
+        '<span class="lab-no num" aria-hidden="true">' + (n + 1) + '</span><span class="sr-only">Line ' + (n + 1) + (st ? ", " + st : "") + ': </span>' +
+        '<code>' + esc(text) + '</code></button>';
+    }).join("");
+    var mCls = lineClass("missing");
+    var missing = '<button class="lab-line lab-missing' + mCls + '" type="button" data-lab-line="missing"' + (run.over ? ' aria-disabled="true"' : "") + '>' +
+      '<span class="lab-no" aria-hidden="true">+</span><span>Something that should be in this file is missing' + (mCls ? '<span class="sr-only">, ' + lineState(mCls) + '</span>' : "") + '</span></button>';
+    var msg = run.msg ? '<p class="lab-msg ' + (run.msg.ok === true ? "good" : run.msg.ok === false ? "bad" : "hint") + '">' + esc(run.msg.text) + '</p>' : "";
+    var found = run.found.map(function (fi) { return labFinding(l.flaws[fi], false); }).join("");
+    var out = '<div class="lab"><p><button class="link" type="button" data-lab-back>← All levels</button></p>' +
+      '<h2 class="lab-title">' + esc(l.title) + '</h2><p class="small muted num">Level ' + (idx + 1) + ' of ' + LAB.length + ' · ' + esc(l.kind) + '</p>' +
+      '<p class="lab-story">' + esc(l.story) + '</p>' +
+      '<div class="lab-hud"><span class="lab-hearts" aria-hidden="true">' + hearts + '</span><span class="sr-only">' + plural(run.hearts, "heart") + ' left</span>' +
+        '<span class="badge accent num">' + run.found.length + ' of ' + l.flaws.length + ' problems found</span>' +
+        '<span class="badge num">' + labScore(run) + ' XP</span>' +
+        (run.over ? "" : '<button class="btn ghost" type="button" data-lab-hint>Hint (−' + LAB_XP.hint + ' XP)</button>') + '</div>' +
+      '<div class="lab-code" role="group" aria-label="' + esc(l.kind) + ': click the lines that are a security problem">' + code + missing + '</div>' +
+      '<div id="labMsg" role="status">' + msg + '</div>';
+    if (!run.over) return out + (found ? '<ul class="lab-findings">' + found + '</ul>' : "") + '</div>';
+
+    var stars = labStars(run), missed = l.flaws.filter(function (f, fi) { return run.found.indexOf(fi) === -1; });
+    var q = l.q, answered = run.picked !== null;
+    var bonus = '<section class="card fc-card lab-bonus"><fieldset><legend class="mock-text">Bonus question (+' + LAB_XP.bonus + ' XP): ' + esc(q[0]) + '</legend>' +
+      run.perm.map(function (oi) {
+        var cls = !answered ? "" : oi === 0 ? " right" : oi === run.picked ? " wrong" : "";
+        var mark = !answered ? "" : oi === 0 ? '<span class="mark">Correct answer' + (run.picked === 0 ? " · your answer" : "") + '</span>'
+          : oi === run.picked ? '<span class="mark">Your answer</span>' : "";
+        return '<label class="mock-opt' + cls + '"><input type="radio" name="labOpt" data-lab-opt="' + oi + '"' +
+          (run.picked === oi ? " checked" : "") + (answered ? " disabled" : "") + '><span><span class="fc-opt">' + esc(q[1][oi]) + '</span>' + mark + '</span></label>';
+      }).join("") + '</fieldset>' +
+      (answered ? '<p class="callout"><strong class="verdict ' + (run.picked === 0 ? 'good">Correct.' : 'bad">Not quite.') + '</strong> ' + esc(q[2]) + '</p>' : "") + '</section>';
+    var next = LAB[idx + 1];
+    return out +
+      '<section class="card lab-result" id="labResult" tabindex="-1"><h3>' + (run.won ? (stars === 3 ? "Flawless!" : "Level cleared") : "Out of hearts") + ' ' + labStarsHtml(stars) + '</h3>' +
+        '<p class="num">' + (run.won ? "You found every problem" + (stars === 3 ? " without a slip." : stars === 2 ? " with one slip." : ", with a few slips.")
+          : "You found " + run.found.length + " of " + l.flaws.length + ". The ones you missed are marked in the file.") +
+          ' <strong>' + labScore(run) + ' XP</strong> this run, best ' + labBest(l).xp + ' of ' + labMax(l) + '.</p>' +
+        '<p class="lab-actions"><button class="btn ghost" type="button" data-lab-retry>Play again</button>' +
+          (next && labOpen(idx + 1) ? '<button class="btn" type="button" data-lab-open="' + esc(next.key) + '">Next level →</button>' : "") +
+          (!next && run.won ? '<span class="small muted">That was the last level.</span>' : "") + '</p></section>' +
+      '<h3>What was wrong</h3><ul class="lab-findings">' + found + missed.map(function (f) { return labFinding(f, true); }).join("") + '</ul>' +
+      '<h3>A hardened version</h3>' + labCode(l.fixed) + bonus + '</div>';
+  }
+  function renderLab() {
+    if (!LAB.length) return '<div class="card empty"><h2>Dockerfile Lab</h2><p>No levels are available.</p></div>';
+    var l = state.lab.level ? labLevel(state.lab.level) : null;
+    if (!l || !labOpen(LAB.indexOf(l))) { state.lab.level = null; state.lab.run = null; return labListView(); }
+    if (!state.lab.run || state.lab.run.key !== l.key) state.lab.run = labNewRun(l);
+    return labPlayView(l);
+  }
+
   // ---------- resources ----------
   function renderResources(cert) {
     return '<p class="muted">Free and open-source study material for ' + esc(cert.name) +
@@ -881,6 +1063,7 @@
       : state.view === "cheats" ? renderCheats()
       : state.view === "resources" ? renderResources(cert)
       : state.view === "mock" ? renderMock(cert)
+      : state.view === "lab" ? renderLab()
       : renderFlashcards(cert);
     applyWidths(main);
     syncMockTimer();
@@ -890,6 +1073,7 @@
       page = cur.t ? cur.t.title : cur.d.name;
     }
     if (state.view === "revision" && state.rev.part) page += ": " + currentPart(cert).title;
+    if (state.view === "lab" && state.lab.level) page += ": " + labLevel(state.lab.level).title;
     document.title = cert.name + " · " + page + " — CNCF Exam Prep";
     syncHash();
   }
@@ -901,6 +1085,7 @@
     var h = "#" + state.cert + "/" + state.view;
     if (state.view === "learn" && state.doc.domain) h += "/" + state.doc.domain + (state.doc.topic ? "/" + state.doc.topic : "");
     if (state.view === "revision" && state.rev.part) h += "/" + state.rev.part;
+    if (state.view === "lab" && state.lab.level) h += "/" + state.lab.level;
     return h;
   }
   function applyHash() {
@@ -910,6 +1095,7 @@
     if (VIEWS.some(function (v) { return v[0] === p[1]; })) state.view = p[1];
     if (state.view === "learn") { state.doc.domain = p[2] || null; state.doc.topic = p[3] || null; }
     if (state.view === "revision") state.rev.part = p[2] || null;
+    if (state.view === "lab") state.lab.level = p[2] || null;
     return true;
   }
   var firstRender = true;
@@ -1049,6 +1235,23 @@
       state.mock.run = null; saveRun(); render(); window.scrollTo(0, 0);
     } else if ("mockBack" in d) {
       state.mock.result = null; render(); window.scrollTo(0, 0);
+    } else if (d.labOpen) {
+      var lv = labLevel(d.labOpen);
+      if (!lv || !labOpen(LAB.indexOf(lv))) return;
+      state.lab.level = lv.key; state.lab.run = labNewRun(lv); render(); window.scrollTo(0, 0);
+    } else if (d.labLine) {
+      var wasOver = !state.lab.run || state.lab.run.over;
+      labPick(d.labLine === "missing" ? "missing" : Number(d.labLine));
+      render();
+      if (!wasOver && state.lab.run.over) { var res = $("#labResult"); if (res) { res.scrollIntoView({ block: "center" }); res.focus({ preventScroll: true }); return; } }
+    } else if ("labHint" in d) {
+      labHint(); render();
+    } else if ("labRetry" in d) {
+      var cur = state.lab.level && labLevel(state.lab.level);
+      if (!cur) return;
+      state.lab.run = labNewRun(cur); render(); window.scrollTo(0, 0);
+    } else if ("labBack" in d) {
+      state.lab.level = null; state.lab.run = null; render(); window.scrollTo(0, 0);
     } else if (t.id === "themeBtn") {
       var dark = currentTheme() ? currentTheme() === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
       document.documentElement.dataset.theme = dark ? "light" : "dark";
@@ -1058,8 +1261,9 @@
     } else if (t.id === "importBtn") {
       $("#importInput").click();
     } else if (t.id === "resetBtn") {
-      if (!confirm("Clear all checklist progress, known flashcards, mock test results and quick revision marks for every certification? This cannot be undone.")) return;
+      if (!confirm("Clear all checklist progress, known flashcards, mock test results, quick revision marks and Dockerfile Lab results? This cannot be undone.")) return;
       state.done.clear(); state.known.clear(); state.revDone.clear(); saveRevDone();
+      state.labBest = {}; state.lab.run = null; saveLab();
       state.mock.run = null; state.mock.result = null; state.mock.hist = {};
       saveDone(); saveKnown(); saveRun(); saveHist();
       render();
@@ -1119,6 +1323,11 @@
       state.fc.picked[fcId(answered)] = choice2;
       fcAnswered();
       return;
+    } else if (d.labOpt) {
+      var lrun = state.lab.run, lc = Number(d.labOpt);
+      if (!lrun || !lrun.over || lrun.picked !== null || [0, 1, 2, 3].indexOf(lc) === -1) return;
+      lrun.picked = lc; labRecord(lrun); render();
+      return;
     } else if ("fcDomain" in d) {
       state.fc.domain = t.value; state.fc.index = 0; render();
     } else if ("fcHide" in d) {
@@ -1169,7 +1378,8 @@
 
   // Keep several open tabs in step instead of letting them overwrite each other.
   window.addEventListener("storage", function (e) {
-    if (e.key !== null && e.key !== KEY.done && e.key !== KEY.known && e.key !== KEY.rev) return;
+    if (e.key !== null && e.key !== KEY.done && e.key !== KEY.known && e.key !== KEY.rev && e.key !== KEY.lab) return;
+    state.labBest = loadLab();
     state.done = idSet(read(KEY.done), ITEM_IDS);
     state.known = idSet(read(KEY.known), CARD_IDS);
     state.revDone = idSet(read(KEY.rev), REV_IDS);
