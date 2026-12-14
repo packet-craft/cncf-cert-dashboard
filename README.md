@@ -26,8 +26,8 @@ flashcards, so everything needed to prepare is in one place:
 - **Exam readiness calculator** — a weighted score per certification, compared against the pass mark.
 - **CLI cheat sheet** — searchable, copy-to-clipboard commands for `kubectl`, `kubeadm`, `etcdctl`, `crictl` and security tooling (Trivy, kube-bench, kubescape, Cosign, Falco).
 - **Flashcards** — exam-style cards for concepts, definitions and commands: pick one of four options and see the right answer with an explanation (cards without options reveal their answer on request), with a filter by exam domain, shuffle, "mark as known" and keyboard shortcuts (`←`, `→`, `K`).
-- **Mock tests** — timed practice in the exam format. KCNA has two tests of 60 questions each, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload.
-- **Quick revision** — the whole KCNA exam in one two-hour read-through, one part per domain, with the usual exam traps marked, self-check questions, links into the study guide and a "read" tick per section so you can stop and continue.
+- **Mock tests** — timed practice in the exam format. KCNA and KCSA each have two tests of 60 questions, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload. The KCSA tests are deliberately pitched above exam level.
+- **Quick revision** — the whole exam in one two-hour read-through for KCNA and for KCSA, one part per domain, with the usual exam traps marked, self-check questions, links into the study guide and a "read" tick per section so you can stop and continue.
 - **Resources** — curated free and open-source courses, repositories, labs and references for each certification.
 - Light and dark themes, mobile layout, progress export/import as JSON.
 
@@ -60,8 +60,8 @@ Finishing all items in a 30% domain earns 30 points; half of them earns 15. The 
 │       ├── theme.js            # Applies the saved theme before first paint
 │       ├── data.js             # Certs, domains, weights, checklist items, commands, flashcards, resources
 │       ├── docs/               # Study guide: one file per certification domain (kcna-fund.js, …)
-│       ├── mocks/              # Mock tests: one file per certification (kcna.js)
-│       ├── revision/           # Quick revision: one file per certification (kcna.js)
+│       ├── mocks/              # Mock tests: one file per certification (kcna.js, kcsa.js)
+│       ├── revision/           # Quick revision: one file per certification (kcna.js, kcsa.js)
 │       └── app.js              # State, routing, Markdown rendering, views, events
 ├── scripts/validate-data.js    # Content sanity checks (weights, guide coverage, Markdown, etc.)
 ├── docs/                       # Study guides, resource lists and setup guide
@@ -95,8 +95,8 @@ certification: an intro and a list of parts, each with a title, exam weight, rea
 sections and "check yourself" questions. A section has a body in the same Markdown subset as the
 study guide and a `more` list of study guide topics (`<domain>/<topic>`) that it links to. Readers
 tick sections as read, and the ticks are stored by section key, so do not rename a key once it is
-published. `docs/KCNA_REVISION.md` holds the same text for reading outside the dashboard, so change
-both. The ticks are stored in the browser but are not part of the progress export. To add a revision for another certification,
+published. `docs/KCNA_REVISION.md` and `docs/KCSA_REVISION.md` hold the same text for reading outside the dashboard, so change
+both the JS and the Markdown. The ticks are stored in the browser but are not part of the progress export. To add a revision for another certification,
 create `assets/js/revision/<cert>.js` and add its `<script>` tag to `index.html`.
 
 ### Editing mock tests
@@ -106,8 +106,12 @@ question is a `[domain key, question, [four options], explanation]` tuple, and *
 is the correct answer**. An optional fifth element, an array of lines, is shown under the question
 as a code block (for a manifest to read) — the app shuffles the options and the question order on every attempt. A
 test must have the number of questions per domain that the exam weights give for its size (for a
-60-question KCNA test: 26 / 17 / 10 / 7); the validator checks this. To add tests for another
+60-question KCNA test: 26 / 17 / 10 / 7; for KCSA: 8 / 13 / 13 / 10 / 10 / 6); the validator checks this. To add tests for another
 certification, create `assets/js/mocks/<cert>.js` and add its `<script>` tag to `index.html`.
+
+Write questions harder than the exam: describe a situation, make the answer depend on two facts,
+and use wrong options that are true of something else. Keep the four options similar in length, so
+the correct one cannot be picked by its size.
 
 Mock test scores are stored in the browser like the rest of the progress, but they are not part of
 the progress export.
@@ -140,6 +144,7 @@ The full study guides are in the app (Study Guide tab). The Markdown files below
 - [KCNA summary](docs/KCNA_STUDY_GUIDE.md)
 - [KCNA two-hour revision](docs/KCNA_REVISION.md)
 - [KCSA summary](docs/KCSA_STUDY_GUIDE.md)
+- [KCSA two-hour revision](docs/KCSA_REVISION.md)
 - [CKA summary](docs/CKA_STUDY_GUIDE.md)
 - Free study resources: [KCNA](docs/KCNA_RESOURCES.md) · [KCSA](docs/KCSA_RESOURCES.md) · [CKA](docs/CKA_RESOURCES.md)
 - [GitHub Pages setup](docs/GITHUB_PAGES_SETUP.md)
