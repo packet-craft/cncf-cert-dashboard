@@ -5,6 +5,10 @@
 browser you may use kubernetes.io/docs, kubernetes.io/blog, helm.sh/docs and
 gateway-api.sigs.k8s.io. Speed matters as much as knowledge.
 
+The exam environment runs **Kubernetes v1.37** (checked December 2026) and moves to each new
+minor version four to eight weeks after its release. The examples below use 1.36 → 1.37; replace
+the numbers with the versions your task names.
+
 | Domain | Weight | Suggested weeks |
 |--------|-------:|-----------------|
 | Troubleshooting | 30% | 7–8 |
@@ -13,7 +17,11 @@ gateway-api.sigs.k8s.io. Speed matters as much as knowledge.
 | Workloads & Scheduling | 15% | 3–4 |
 | Storage | 10% | 5 |
 
-Confirm the current outline and Kubernetes version at <https://github.com/cncf/curriculum>.
+Confirm the current outline at <https://github.com/cncf/curriculum> and the environment's
+Kubernetes version in the [exam instructions](https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad).
+
+When the labs below feel routine, take the [hands-on mock exam](CKA_MOCK_EXAM.md): 17 tasks in
+120 minutes, pitched above exam level, with checks and solutions.
 
 ## Exam-day rules of thumb
 
@@ -44,7 +52,7 @@ k create deployment web --image=nginx --replicas=3 $do > deploy.yaml
 k set image deployment/web nginx=nginx:1.27
 k rollout status|history|undo deployment/web
 k scale deployment web --replicas=5
-k autoscale deployment web --min=2 --max=5 --cpu=70%      # older kubectl: --cpu-percent=70
+k autoscale deployment web --min=2 --max=5 --cpu=70%      # --cpu-percent=70 is deprecated
 k create job hello --image=busybox -- echo hi
 k create cronjob tick --image=busybox --schedule='*/5 * * * *' -- date
 
@@ -54,7 +62,7 @@ k create secret generic db --from-literal=password=s3cr3t
 
 # Networking
 k expose deployment web --port=80 --target-port=8080 --type=NodePort
-k create ingress web --rule='app.example.com/*=web:80' --class=nginx
+k create ingress web --rule='app.example.com/*=web:80' --class=<class>   # k get ingressclass
 
 # RBAC
 k create serviceaccount ci -n dev
@@ -67,12 +75,18 @@ k cordon|uncordon <node>
 k drain <node> --ignore-daemonsets --delete-emptydir-data
 k taint nodes <node> key=value:NoSchedule      # append '-' to remove
 k label nodes <node> disktype=ssd
+k create pdb web-pdb --selector=app=web --min-available=2
+k get pdb -A                                   # ALLOWED DISRUPTIONS 0 blocks a drain
+k create priorityclass high --value=100000
+k label ns dev pod-security.kubernetes.io/enforce=baseline
 
 # Helm, Kustomize, CRDs
 helm repo add <name> <url> && helm repo update
 helm install <release> <name>/<chart> -n <ns> --create-namespace --set key=value
 helm upgrade --install <release> <name>/<chart> -n <ns> -f values.yaml
 helm list -A; helm show values <name>/<chart>; helm rollback <release> <revision>
+helm template <release> <name>/<chart> -n <ns> --set key=value > out.yaml   # render, install nothing
+helm version               # Helm 4: server-side apply by default, --atomic is now --rollback-on-failure
 k kustomize <dir>          # render
 k apply -k <dir>           # apply
 k get crd; k api-resources --api-group=<group>
@@ -125,7 +139,10 @@ exam tests.
 ### Lab 1 — Bootstrap a cluster with kubeadm
 
 1. On all nodes: disable swap, load `overlay` and `br_netfilter`, set
-   `net.ipv4.ip_forward=1`, install containerd (systemd cgroup driver), kubeadm, kubelet, kubectl.
+   `net.ipv4.ip_forward=1` in a file under `/etc/sysctl.d/` and load it with `sysctl --system`
+   (`sysctl -w` alone is lost at reboot), install containerd (systemd cgroup driver; the node must
+   use cgroup v2), kubeadm, kubelet, kubectl. Practise installing one component from a `.deb`
+   file with `dpkg -i` and `systemctl enable --now`.
 2. `kubeadm init --pod-network-cidr=10.244.0.0/16`; copy `admin.conf` to `~/.kube/config`.
 3. Install a CNI plugin; wait for the node to become `Ready`.
 4. `kubeadm token create --print-join-command`; run the output on each worker.
@@ -137,7 +154,8 @@ exam tests.
 Control plane node:
 
 ```bash
-# point the apt repo at the new minor version, then (packages are normally held):
+# point the apt repo at the new minor version (sed -i 's/v1.36/v1.37/' /etc/apt/sources.list.d/kubernetes.list),
+# then (packages are normally held):
 apt-mark unhold kubeadm && apt-get update && apt-get install -y kubeadm='1.xx.y-*' && apt-mark hold kubeadm
 kubeadm upgrade plan
 kubeadm upgrade apply v1.xx.y
@@ -150,6 +168,9 @@ kubectl uncordon <cp-node>
 Workers: same, but `kubeadm upgrade node` instead of `plan`/`apply`, and run `drain`/`uncordon`
 from a machine with cluster access.
 
+Repeat the lab with a PodDisruptionBudget (`minAvailable` equal to the replica count) on an
+application: the drain hangs until you scale the application up or repair its unready pods.
+
 **Verify:** `kubectl get nodes` shows the new version on every node.
 
 ### Lab 3 — Back up and restore etcd
@@ -158,7 +179,7 @@ from a machine with cluster access.
 # Find endpoints and cert paths
 grep -E 'listen-client-urls|cert-file|key-file|trusted-ca-file' /etc/kubernetes/manifests/etcd.yaml
 
-ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \
+etcdctl --endpoints=https://127.0.0.1:2379 \
   --cacert=/etc/kubernetes/pki/etcd/ca.crt \
   --cert=/etc/kubernetes/pki/etcd/server.crt \
   --key=/etc/kubernetes/pki/etcd/server.key \
@@ -167,7 +188,7 @@ ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \
 # Create something, then restore to prove it disappears
 kubectl create deployment after-backup --image=nginx
 etcdutl snapshot restore /opt/etcd-backup.db --data-dir=/var/lib/etcd-restore
-#   (on older etcd versions: etcdctl snapshot restore … with the same flags)
+#   (Kubernetes 1.37 ships etcd 3.7; since etcd 3.6 there is no etcdctl snapshot restore any more)
 
 # Point etcd at the restored data: edit the hostPath of the etcd-data volume
 vi /etc/kubernetes/manifests/etcd.yaml      # path: /var/lib/etcd-restore
@@ -189,7 +210,12 @@ the same for `delete pods` → `no`.
 1. Taint a node `dedicated=batch:NoSchedule`; run a pod that tolerates it **and** is pinned there
    with node affinity.
 2. Create a static pod by dropping a manifest into `/etc/kubernetes/manifests/` on a worker.
-3. Create a PriorityClass and assign it to a Deployment.
+3. Create a PriorityClass whose value is one less than the highest user-defined class and assign
+   it to a Deployment.
+4. Add a sidecar (an init container with `restartPolicy: Always`) that tails a log file the main
+   container writes to a shared `emptyDir`.
+5. Label a namespace `pod-security.kubernetes.io/enforce=restricted`, deploy a plain nginx
+   Deployment into it, find out why no pod appears, and fix the pod template.
 
 **Verify:** `kubectl get pod -o wide` shows the expected node; the static pod's name ends in
 `-<node-name>`.
@@ -198,7 +224,8 @@ the same for `delete pods` → `no`.
 
 Deploy `nginx:1.26` with 4 replicas, update to `1.27` with `maxUnavailable: 1`, update to a
 non-existent tag, watch it stall, then `kubectl rollout undo`. Add an HPA targeting 70% CPU
-(requires metrics-server and CPU requests).
+(requires metrics-server and CPU requests) with a `behavior` section: at most 2 pods added per
+minute and a 180-second scale-down stabilisation window.
 
 ### Lab 7 — Storage
 
@@ -212,9 +239,11 @@ non-existent tag, watch it stall, then `kubectl rollout undo`. Add an HPA target
 ### Lab 8 — Services, Ingress and Gateway API
 
 1. Expose a Deployment as ClusterIP and NodePort; `curl` both.
-2. Install an ingress controller and route `app.example.com/` to the Service.
+2. Install an ingress controller and route `app.example.com/` to the Service. The community
+   ingress-nginx controller was retired in March 2026; practise with a maintained one (Traefik,
+   HAProxy, F5 NGINX Ingress) and read the class name from `kubectl get ingressclass`.
 3. Install a Gateway API implementation; create a `Gateway` and an `HTTPRoute` for the same
-   backend.
+   backend, with an HTTPS listener that uses a TLS Secret. Then delete the Ingress.
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -245,6 +274,9 @@ Have a study partner (or a script) break the cluster, then repair it against the
 - Change a Service's selector or `targetPort`.
 - Scale CoreDNS to 0.
 - Set a wrong CA path in `/var/lib/kubelet/config.yaml`.
+- Change `--etcd-servers` on the API server to port 2380.
+- Point `ExecStart` in the kubelet's drop-in at a wrong binary path.
+- Combine two faults in one component, and leave the kubelet disabled as well as stopped.
 
 ## Troubleshooting patterns
 
@@ -334,5 +366,6 @@ openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -dates -subject
 - kubectl quick reference: <https://kubernetes.io/docs/reference/kubectl/quick-reference/>
 - kubeadm upgrade guide: <https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/>
 - Gateway API: <https://gateway-api.sigs.k8s.io>
+- [Hands-on mock exam](CKA_MOCK_EXAM.md) — 17 tasks, 120 minutes, with checks and solutions
 - killer.sh simulator — two sessions are included with exam registration
 - Killercoda CKA scenarios: <https://killercoda.com>

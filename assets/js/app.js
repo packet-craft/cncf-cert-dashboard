@@ -858,8 +858,9 @@
         '<button type="button" class="link" data-view="resources">resources</button>.</p></div></div>';
     }
     return '<div class="mock"><h2 class="sr-only">' + esc(cert.name) + ' mock tests</h2>' + busy +
-      '<p class="muted">Timed practice in the format of the real exam: ' + esc(cert.format.toLowerCase()) + ', ' + esc(cert.duration) + ', pass mark ' + cert.passMark +
-      '%. Questions are split across the domains by exam weight, and their order and the order of the answers change on every attempt. ' +
+      '<p class="muted">' + (cert.mockNote ? esc(cert.mockNote) + ' Pass mark ' + cert.passMark + '%. '
+        : 'Timed practice in the format of the real exam: ' + esc(cert.format.toLowerCase()) + ', ' + esc(cert.duration) + ', pass mark ' + cert.passMark + '%. ') +
+      'Questions are split across the domains by exam weight, and their order and the order of the answers change on every attempt. ' +
       'They are written for this project and are not real exam questions.</p>' +
       tests.map(function (t) {
         var h = m.hist[cert.key + ":" + t.key];
