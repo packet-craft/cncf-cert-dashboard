@@ -26,7 +26,7 @@ flashcards, so everything needed to prepare is in one place:
 - **Exam readiness calculator** — a weighted score per certification, compared against the pass mark.
 - **CLI cheat sheet** — searchable, copy-to-clipboard commands for `kubectl`, `kubeadm`, `etcdctl`, `crictl` and security tooling (Trivy, kube-bench, kubescape, Cosign, Falco).
 - **Flashcards** — exam-style cards for concepts, definitions and commands: pick one of four options and see the right answer with an explanation (cards without options reveal their answer on request), with a filter by exam domain, shuffle, "mark as known" and keyboard shortcuts (`←`, `→`, `K`).
-- **Mock tests** — timed practice in the exam format. KCNA and KCSA each have two tests of 60 questions, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload. The KCSA tests are deliberately pitched above exam level.
+- **Mock tests** — timed practice in the exam format. KCNA and KCSA each have two tests of 60 questions, split across the domains by exam weight, with a 90-minute countdown, question flagging, a score against the pass mark, a per-domain breakdown and an explained review of every answer. A test in progress survives a page reload. The KCSA tests are deliberately pitched above exam level. CKA is a hands-on exam, so it has a 40-question, 60-minute **diagnosis drill** (read the output, choose the next step) in the dashboard and a separate [hands-on mock exam](docs/CKA_MOCK_EXAM.md) of 17 tasks for 120 minutes on your own kubeadm cluster, with setup commands, checks and solutions; both are pitched above exam level.
 - **Quick revision** — the whole exam in one two-hour read-through for KCNA and for KCSA, one part per domain, with the usual exam traps marked, self-check questions, links into the study guide and a "read" tick per section so you can stop and continue.
 - **Dockerfile Lab** — a game for learning Dockerfile and image security: 12 levels, each a Dockerfile or build script with security problems to find by clicking the lines. Wrong clicks cost hearts, hints cost XP, every level ends with the explanation of each problem, a hardened version and a bonus question, and stars and XP add up to a rank.
 - **Resources** — curated free and open-source courses, repositories, labs and references for each certification.
@@ -61,7 +61,7 @@ Finishing all items in a 30% domain earns 30 points; half of them earns 15. The 
 │       ├── theme.js            # Applies the saved theme before first paint
 │       ├── data.js             # Certs, domains, weights, checklist items, commands, flashcards, resources
 │       ├── docs/               # Study guide: one file per certification domain (kcna-fund.js, …)
-│       ├── mocks/              # Mock tests: one file per certification (kcna.js, kcsa.js)
+│       ├── mocks/              # Mock tests: one file per certification (kcna.js, kcsa.js, cka.js)
 │       ├── revision/           # Quick revision: one file per certification (kcna.js, kcsa.js)
 │       ├── labs/               # Dockerfile Lab levels (dockerfile.js)
 │       └── app.js              # State, routing, Markdown rendering, views, events
@@ -117,7 +117,7 @@ question is a `[domain key, question, [four options], explanation]` tuple, and *
 is the correct answer**. An optional fifth element, an array of lines, is shown under the question
 as a code block (for a manifest to read) — the app shuffles the options and the question order on every attempt. A
 test must have the number of questions per domain that the exam weights give for its size (for a
-60-question KCNA test: 26 / 17 / 10 / 7; for KCSA: 8 / 13 / 13 / 10 / 10 / 6); the validator checks this. To add tests for another
+60-question KCNA test: 26 / 17 / 10 / 7; for KCSA: 8 / 13 / 13 / 10 / 10 / 6; for the 40-question CKA drill: 10 / 6 / 4 / 8 / 12); the validator checks this. To add tests for another
 certification, create `assets/js/mocks/<cert>.js` and add its `<script>` tag to `index.html`.
 
 Write questions harder than the exam: describe a situation, make the answer depend on two facts,
@@ -157,6 +157,7 @@ The full study guides are in the app (Study Guide tab). The Markdown files below
 - [KCSA summary](docs/KCSA_STUDY_GUIDE.md)
 - [KCSA two-hour revision](docs/KCSA_REVISION.md)
 - [CKA summary](docs/CKA_STUDY_GUIDE.md)
+- [CKA hands-on mock exam](docs/CKA_MOCK_EXAM.md)
 - Free study resources: [KCNA](docs/KCNA_RESOURCES.md) · [KCSA](docs/KCSA_RESOURCES.md) · [CKA](docs/CKA_RESOURCES.md)
 - [GitHub Pages setup](docs/GITHUB_PAGES_SETUP.md)
 

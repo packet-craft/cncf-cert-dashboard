@@ -2,7 +2,7 @@
 
 Free and open-source material for the **Certified Kubernetes Administrator** exam. The same list appears in the dashboard's **Resources** tab; the source of truth is `assets/js/data.js`.
 
-See also the [CKA study guide](CKA_STUDY_GUIDE.md).
+See also the [CKA study guide](CKA_STUDY_GUIDE.md) and the [hands-on mock exam](CKA_MOCK_EXAM.md).
 
 ## Official docs (allowed in the exam)
 
